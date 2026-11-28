@@ -220,7 +220,9 @@ own catalog and ledger rows only. D: has 23.9 GB free.
 
 Before v6: index `ccmixter-parts`, `guitar-techs` and `rendered-instruments`
 once v5 is done; rename "other" to "instruments" (code and the app's lane
-label); set the mixer's source weights for the new pools.
+label); set the mixer's source weights for the new pools. After v5 (see "v5
+result"): a real-song check that needs no stems, run during training, so that
+generated-song scores alone don't pick the checkpoint.
 
 A caveat: Slakh2100 and StemGMD are renders of commercial sample libraries. The
 datasets are published as CC BY, and that is what we rely on. Whether the
@@ -725,6 +727,42 @@ charge 40 of 50 GB with 6 loader workers; ~21 h, so done around 13:15 on
 with v4's directly; `old_set.txt` scores it on v1's.
 `tools/desktop-run-v5.cmd`. (The trainer's `--bench` measured 5.7 s a step
 because it ran on the CPU; the run itself is on the GPU.)
+
+**v5 result (2026-11-28).** Ran 16:20 → 12:58 without a crash (0.62 s a
+step, no data wait), measurements done 13:05. Best at step 117,000. On the
+generated data it is far better than v4:
+- v4's held-out set: mean 8.59 dB (v4 5.28): vocals 7.87, synth 9.01, other
+  4.28, bass 12.38, drums 9.35, hardstyle songs 10.81.
+- v1's set (`old_set.txt`): vocals 8.20 (v4 4.08), synth 7.81 (4.28), other
+  4.86 (1.47).
+- Probes: drums, kicks and sub tones fed alone still go 99–100 % to their
+  lanes. Driven vocals alone go 3 % to synth (v4 18 %), but 30–39 % to other.
+
+On the owner's 15 songs it got worse in two ways (`check_v5.py` on the
+compare pages' MP3s; app / v4 / v5):
+- **The vocals lane takes what isn't vocals.** Where the app's vocals lane is
+  silent and music plays (10 min), 0.3–6 kHz goes 1 / 11 / 65 % to vocals and
+  85 / 79 / 28 % to synth. Above 6 kHz: vocals 4 / 21 / 64 %, drums
+  90 / 27 / 7 %, so the hats now land in vocals. Per song, the vocals lane's
+  share of 2–6 kHz runs from 23 % (Sons of Anarchy) to 98 % (Fight For
+  Something). Vocals level -7.7 dB against the mix (app -12.7, v4 -12.2),
+  drums -18.7 (app -10.8, v4 -15.0). Vocal dips against the app are fewer
+  (26 % of frames, v4 33 %), because the lane now takes nearly everything.
+- **The bass dims again, for seconds.** Sub > 6 dB under the app in 12.2 % of
+  frames (v4 0.7 %), 41 % of that in dips of a second or more, up to 9.2 s
+  (Fight For Something 2:09, In The Cold 1:34). In those dips the mix's sub
+  is at its usual level and v5 hands it to synth (72–92 %) or other
+  (72–91 %), where the app and v4 kept it in bass. At the kick the bass lane
+  ducks a little: -2.1 dB at the hit (v4 -0.5, app -3.6).
+
+What this says (a reading, not proven yet): the same data with twice the
+model and three times the steps fits the generated songs much better and real
+songs worse. The likely shortcut: in training, the vocals lane is about the
+only one made of real recordings (with room, noise and real mastering), while
+synth, bass and most drums are generated. A big enough model can learn "sounds
+recorded = vocals", and on a real master everything sounds recorded. Held-out
+scores on generated songs can't see this, so they can't pick the checkpoint.
+v4 stays the best model on real songs.
 
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
