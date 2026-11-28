@@ -30,6 +30,15 @@ One example = five stereo stems of `seconds` each, and their sum, the mix:
   kick "held 808 or short kick" and flipped whole passages of the owner's songs
   to drums; it had also never learned that a steady low tone is bass, so
   generated songs get a sub-bass line now and then, and clean and held kicks.
+- Stereo space is every lane's (v6). v5 learned "wide, diffuse sound is vocals":
+  in training, mostly vocals went through a reverb whose left and right are
+  unrelated, and whole mixes sat far narrower than released masters
+  (train/STEMS.md, "Why v5's vocals take everything"). So any stem but bass
+  may go through a short decorrelating diffuser above a low crossover (as
+  stereo recordings, wideners and spaced mics leave it), generated synths and
+  drums get the mixer's reverb too, a share of vocals stays dry and centred,
+  and whole mixes get a random width: their side, above the crossover, scaled
+  the same on every stem, up to as wide as the owner's masters and past them.
 - A master bus: compression and limiting to a random loudness, as released
   music has (hardstyle masters run near -6 dB RMS). The gain is worked out on
   the mix and applied to every stem alike, so the stems still sum to the mix
@@ -93,7 +102,8 @@ class MixConfig:
     stem_band_limit: dict[str, float] = field(default_factory=lambda: {
         "vocals": 0.0, "synth": 0.15, "other": 0.15, "bass": 0.0, "drums": 0.35})
     bright: dict[str, float] = field(default_factory=lambda: {"synth": 0.35, "other": 0.25})
-    stem_reverb: dict[str, float] = field(default_factory=lambda: {"synth": 0.3, "other": 0.3, "drums": 0.3})
+    # (v6: 0.3 each before; vocals get one 70 % of the time, dry vocals aside.)
+    stem_reverb: dict[str, float] = field(default_factory=lambda: {"synth": 0.55, "other": 0.55, "drums": 0.45})
     # v4: everything a drum stem holds below this goes to the bass label, from the hit on (0 = off).
     # (v3 brightened catalog vocals too, and the vocals lane took the owner's driven leads.)
     sub_to_bass_hz: float = 120.0
@@ -101,6 +111,20 @@ class MixConfig:
     sub_bass: float = 0.4
     # v3: generated songs also get clean 808-style kicks and kicks with a held tail.
     kick_styles: bool = True
+    # v6, stereo space (see the module notes). The chance each stem's upper range goes through a
+    # decorrelating diffuser (catalog and generated stems alike), the chance a generated synth or
+    # drum stem gets the mixer's reverb on top of its own, the chance a vocal stays dry and centred
+    # (no double, delay or reverb), the share of examples whose whole width is set to a random
+    # target (side against mid above 300 Hz, dB) within a side-gain range, and the share whose
+    # whole mix goes through one diffuser (a mastering widener). Zeros give v5's mixer.
+    diffuse: dict[str, float] = field(default_factory=lambda: {
+        "vocals": 0.3, "synth": 0.45, "other": 0.45, "bass": 0.0, "drums": 0.35})
+    song_reverb: dict[str, float] = field(default_factory=lambda: {"synth": 0.4, "drums": 0.3})
+    dry_vocals: float = 0.2
+    mix_width: float = 0.7
+    mix_width_db: tuple[float, float] = (-14.0, 1.0)
+    mix_width_gain_db: tuple[float, float] = (-9.0, 12.0)
+    mix_diffuse: float = 0.15
 
 
 def _db(x: float) -> float:
@@ -182,7 +206,11 @@ def drum_sub(x: np.ndarray, hz: float) -> np.ndarray:
     return signal.sosfiltfilt(signal.butter(4, hz, "lowpass", fs=RATE, output="sos"), x, axis=-1)
 
 
-def _reverb(x: np.ndarray, rng, wet: tuple[float, float] = (0.1, 0.45)) -> np.ndarray:
+def _reverb(x: np.ndarray, rng, wet: tuple[float, float] = (0.1, 0.45), send_hp: float = 0.0) -> np.ndarray:
+    """A stereo reverb: each channel convolved with its own decaying noise, so the tail is fully
+    diffuse. `send_hp` > 0 high-passes what goes into it (kicks and bass stay out of the room)."""
+    send = x if send_hp <= 0 else signal.sosfilt(signal.butter(2, send_hp, "highpass", fs=RATE, output="sos"),
+                                                 x, axis=-1)
     t60 = rng.uniform(0.3, 3.0)
     n = int(min(t60, 2.5) * RATE)
     t = np.arange(n) / RATE
@@ -192,8 +220,49 @@ def _reverb(x: np.ndarray, rng, wet: tuple[float, float] = (0.1, 0.45)) -> np.nd
     pre = int(rng.uniform(0.0, 0.05) * RATE)
     ir = np.concatenate([np.zeros((2, pre)), ir], axis=1)
     ir /= np.sqrt(np.sum(ir ** 2, axis=1, keepdims=True)) + 1e-9
-    out = np.stack([signal.oaconvolve(x[c], ir[c])[: x.shape[-1]] for c in range(2)])
+    out = np.stack([signal.oaconvolve(send[c], ir[c])[: x.shape[-1]] for c in range(2)])
     return x + rng.uniform(*wet) * out
+
+
+def split_low(x: np.ndarray, hz: float) -> tuple[np.ndarray, np.ndarray]:
+    """(low, rest) of x at `hz`: a zero-phase low-pass and x minus it, so low + rest is x exactly."""
+    lo = signal.sosfiltfilt(signal.butter(2, hz, "lowpass", fs=RATE, output="sos"), x, axis=-1)
+    return lo, x - lo
+
+
+def diffuser_irs(rng) -> np.ndarray:
+    """Two short impulses (2, m), one per channel: a direct tap and a burst of decaying noise
+    (2-10 ms), each of unit energy. Left and right keep the same spectrum on average but are no
+    longer copies of each other, as a widener, a stereo sample or two spaced mics leave them."""
+    tau = rng.uniform(0.002, 0.010) * RATE
+    m = int(6 * tau)
+    direct = rng.uniform(0.0, 0.8)
+    irs = rng.standard_normal((2, m)) * np.exp(-np.arange(m) / tau)
+    irs /= np.sqrt(np.sum(irs ** 2, axis=1, keepdims=True)) + 1e-12
+    irs *= math.sqrt(1 - direct ** 2)
+    irs[:, 0] += direct
+    return irs
+
+
+def diffuse(x: np.ndarray, irs: np.ndarray, hz: float) -> np.ndarray:
+    """x (2, n) with everything above `hz` through the two impulses; below stays as it was."""
+    lo, hi = split_low(x, hz)
+    return lo + np.stack([signal.oaconvolve(hi[c], irs[c])[: x.shape[-1]] for c in range(2)])
+
+
+def side_db(x: np.ndarray, above_hz: float = 300.0) -> float:
+    """How wide x (2, n) is: its side's energy against its mid's above `above_hz`, in dB."""
+    _, hi = split_low(x, above_hz)
+    mid, side = hi[0] + hi[1], hi[0] - hi[1]
+    return 10 * math.log10((float(np.mean(side ** 2)) + 1e-15) / (float(np.mean(mid ** 2)) + 1e-15))
+
+
+def scale_side(x: np.ndarray, k: float, hz: float) -> np.ndarray:
+    """x (..., 2, n) with its side above `hz` times k. Linear and the same for every stem, so
+    stems scaled alike still sum to the mix scaled so."""
+    lo, hi = split_low(x, hz)
+    mid, side = (hi[..., 0, :] + hi[..., 1, :]) / 2, (hi[..., 0, :] - hi[..., 1, :]) / 2 * k
+    return lo + np.stack([mid + side, mid - side], axis=-2)
 
 
 def _delay(x: np.ndarray, rng) -> np.ndarray:
@@ -406,16 +475,24 @@ class Mixer:
         """The stem's own processing, then its level: `gain_db` against -20 LUFS.
 
         A generated stem (catalog=False) already varies its own sound, reverb and brightness
-        (EQ would thin a kick), so it only gets the random top end and the polarity."""
+        (EQ would thin a kick), so it only gets a room now and then (v6), the diffuser, the random
+        top end and the polarity."""
         cfg = self.cfg
         if catalog:
             x = random_eq(x, rng)
             if rng.random() < cfg.bright.get(stem, 0.0):
                 x = brighten(x, rng)
             if stem == "vocals":
-                x = vocal_chain(x, rng)
+                if rng.random() < cfg.dry_vocals:  # dry and centred: the lead as a mixer often leaves it
+                    x = np.repeat(x.mean(0, keepdims=True), 2, axis=0)
+                else:
+                    x = vocal_chain(x, rng)
             elif rng.random() < cfg.stem_reverb.get(stem, 0.0):
-                x = _reverb(x, rng)
+                x = _reverb(x, rng, send_hp=rng.uniform(150, 600) if rng.random() < 0.5 else 0.0)
+        elif rng.random() < cfg.song_reverb.get(stem, 0.0):  # a room on a generated synth or kit as well
+            x = _reverb(x, rng, send_hp=rng.uniform(200, 800) if stem == "drums" else 0.0)
+        if rng.random() < cfg.diffuse.get(stem, 0.0):
+            x = diffuse(x, diffuser_irs(rng), rng.uniform(120, 400))
         if rng.random() < cfg.stem_band_limit.get(stem, 0.0):
             x = signal.sosfilt(lowpass_sos(rng, rng.uniform(*cfg.band_limit_hz)), x, axis=-1)
         if rng.random() < 0.5:
@@ -432,6 +509,16 @@ class Mixer:
             sub = drum_sub(stems[d], self.cfg.sub_to_bass_hz)
             stems[d] -= sub
             stems[b] += sub
+        cfg = self.cfg
+        if rng.random() < cfg.mix_diffuse and np.any(stems):  # one widener on the whole mix: every stem alike
+            irs, hz = diffuser_irs(rng), rng.uniform(120, 400)
+            stems = np.stack([diffuse(s, irs, hz) if np.any(s) else s for s in stems])
+        if rng.random() < cfg.mix_width and np.any(stems):  # the whole mix to a random width
+            mix = stems.sum(axis=0)
+            want = rng.uniform(*cfg.mix_width_db)
+            gain = float(np.clip(want - side_db(mix), *cfg.mix_width_gain_db))
+            stems = scale_side(stems, _db(gain), rng.uniform(120, 300))
+            info["width_gain_db"] = round(gain, 1)
         if rng.random() < self.cfg.band_limit:  # one filter on every stem, so they still sum to the mix
             stems = signal.sosfilt(lowpass_sos(rng, rng.uniform(*self.cfg.band_limit_hz)), stems, axis=-1)
         mix = stems.sum(axis=0)

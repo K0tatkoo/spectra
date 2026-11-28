@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from torch.utils.data import IterableDataset, get_worker_info
 
-from . import STEMS
+from . import RATE, STEMS
 from .mixer import MixConfig, Mixer
 
 # Floor of the per-stem score: a thousandth of the mix's energy (as the synth splitter's).
@@ -71,6 +71,87 @@ def fixed_set(root, cfg: MixConfig, count: int, seed: int) -> dict:
         hardstyle.append(bool(ex.info.get("generated")))
     return {"mix": torch.stack(mixes), "stems": torch.stack(stems), "hardstyle": torch.tensor(hardstyle),
             "signature": valid_signature(lib.catalog, cfg)}
+
+
+def leak_set(root, seconds: float, count: int, seed: int) -> dict:
+    """Music with no vocals at all, built once and kept like the held-out set: whatever the model
+    puts in its vocals lane here is a leak. v5 scored far better than v4 on generated songs and put
+    64 % of the owner's vocal-free passages in vocals (train/STEMS.md), so the checkpoint is no
+    longer picked on generated-song scores alone.
+
+    - "wide": generated hardstyle without vocals, every stem but bass through its own diffuser and
+      the whole mix's side raised 5 dB, the probe that reproduced v5's failure (v4 5 %, v5 61 %).
+    - "real": real instrumentals, the parts of one ccMixter upload summed from the start, from the
+      held-out side's uploaders only (no model trains on them)."""
+    from .audio import Library
+    from .mixer import _db, diffuse, diffuser_irs, scale_side
+
+    lib = Library(root)
+    rng = np.random.default_rng(seed)
+    n = int(seconds * RATE)
+    cfg = MixConfig(seconds=seconds, split="valid", song_catalog={"vocals": 0.0, "other": 0.0},
+                    mix_width=0.0, mix_diffuse=0.0)
+    mixer = Mixer(lib, cfg)
+    b = STEMS.index("bass")
+    wide = []
+    while len(wide) < count:
+        ex = mixer._song(rng)
+        if not np.any(ex.stems[STEMS.index("synth")]):
+            continue
+        st = ex.stems.astype(np.float64)
+        for i in range(len(STEMS)):
+            if i != b and np.any(st[i]):
+                st[i] = diffuse(st[i], diffuser_irs(rng), 150.0)
+        wide.append(scale_side(st.sum(0), _db(5.0), 150.0))
+    uploads: dict[str, list] = {}
+    for c in lib.catalog.select(split="valid", source="ccmixter-parts"):
+        uploads.setdefault(c.artifact.split("/")[1], []).append(c)
+    real = []
+    for u in sorted(uploads, key=lambda k: rng.random()):
+        parts = uploads[u]
+        lens = [c.seconds for c in parts]
+        if len(parts) < 2 or min(lens) < 0.95 * max(lens) or min(lens) < 2 * seconds + 10:
+            continue
+        half = (min(lens) - 5.0) / 2  # one window from each half of the take: few uploads are held out
+        for lo in (5.0, 5.0 + half):
+            if len(real) >= count:
+                break
+            start = float(rng.uniform(lo, lo + half - seconds))
+            try:
+                xs = [lib.open(c, start, seconds) for c in parts]
+            except Exception:
+                continue
+            x = sum(np.repeat(a[:1], 2, 0) if a.shape[0] == 1 else a[:2] for a in xs)[:, :n]
+            if x.shape[1] == n and np.sqrt(np.mean(x ** 2)) > 1e-3:
+                real.append(x)
+    out = {}
+    for name, clips in (("wide", wide), ("real", real)):
+        if clips:
+            x = np.stack(clips)
+            x = x / (np.sqrt(np.mean(x ** 2, axis=(1, 2), keepdims=True)) + 1e-9) * 10 ** (-12 / 20)
+            out[name] = torch.from_numpy(x.astype(np.float32))
+    return out
+
+
+@torch.no_grad()
+def leak_scores(net, leak: dict, batch: int = 4) -> dict:
+    """Per kind in `leak`: the share (%) of the model's output between 0.3 and 16 kHz that lands in
+    the vocals lane, over all its clips."""
+    net.eval()
+    dev = next(net.parameters()).device
+    out = {}
+    v = STEMS.index("vocals")
+    for name, clips in leak.items():
+        energy = torch.zeros(len(STEMS), dtype=torch.float64)
+        for i in range(0, len(clips), batch):
+            est = net(clips[i:i + batch].to(dev)).float()
+            spec = torch.fft.rfft(est, dim=-1).abs().square()
+            f = torch.fft.rfftfreq(est.shape[-1], 1 / RATE).to(dev)
+            band = (f >= 300) & (f < 16000)
+            energy += spec[..., band].sum((0, 2, 3)).double().cpu()
+        out[f"leak_{name}"] = round(float(energy[v] / energy.sum() * 100), 1)
+    net.train()
+    return out
 
 
 def _mag(x: torch.Tensor, n_fft: int, hop: int) -> torch.Tensor:

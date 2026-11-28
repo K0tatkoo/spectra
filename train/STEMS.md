@@ -225,10 +225,11 @@ from real recordings and renders other than Slakh now: ccMixter 27.3, the
 renders 34.6, Guitar-TECHS 8.4, GuitarSet 2.6 (Slakh 665.3); drums gain
 ccMixter 11.2 h and the breaks 5.2 h, bass ccMixter 6.9 h.
 
-Before v6: rename "other" to "instruments" (code and the app's lane
-label); set the mixer's source weights for the new pools. After v5 (see "v5
-result"): a real-song check that needs no stems, run during training, so that
-generated-song scores alone don't pick the checkpoint.
+For v6 (see "v6 run"): the mixer's source weights for the new pools are
+set, and a vocals-leak check that needs no stems now runs at every
+validation, so that generated-song scores alone don't pick the checkpoint.
+Renaming "other" to "instruments" moves to the export and the app: the lane
+itself doesn't change, so it needs no retraining.
 
 A caveat: Slakh2100 and StemGMD are renders of commercial sample libraries. The
 datasets are published as CC BY, and that is what we rely on. Whether the
@@ -839,6 +840,73 @@ width (side gain applied to every stem alike, so the sum stays exact) up to
 the owner's masters' -1 dB. A stem-free check for the trainer's validation:
 the diffuse, wide, vocal-free generated songs from the table, where anything
 in vocals is a leak.
+
+**v6 run (started 2026-11-28 on the desktop, the owner's go).** v5's model
+(`base`) and length (120,000 steps, ~21 h), so what changes is the data:
+- *Stereo space on every lane* (`ownstems/mixer.py`, the v6 fields of
+  `MixConfig`):
+  - A decorrelating diffuser (`diffuser_irs`: per channel, a direct tap plus
+    2–10 ms of decaying noise) above a 120–400 Hz crossover. Applied to
+    vocals 30 %, synth 45 %, "other" 45 % and drums 35 % of the time, never
+    to bass. Generated stems get it too.
+  - The mixer's reverb on generated synths (40 %) and drums (30 %), on top
+    of their own. The drums' send is high-passed at 200–800 Hz, so kicks stay
+    out of the room.
+  - Catalog synth and "other" reverb at 55 % and drums at 45 % (v5: 30 %
+    each). Half of these get a high-passed send.
+  - 20 % of vocals stay dry and centred: no double, delay or reverb.
+  - 70 % of examples are set to a random width: side against mid above
+    300 Hz, from -14 to +1 dB, with the side gain kept within -9 to +12 dB.
+    It is applied above a 120–300 Hz crossover and to every stem alike, so
+    the stems still sum to the mix exactly.
+  - 15 % of examples go through one diffuser on the whole mix, as a
+    mastering widener would.
+
+  Measured on 120 training examples, mix width median:
+
+  | Mixes | v5 median | v6 median | v6 10 % / 90 % | v6 share wider than -3 dB |
+  |---|---|---|---|---|
+  | Generated | -7.5 dB | -5.6 dB | -11.0 / -0.1 dB | a third |
+  | Catalog | -13.3 dB | -7.5 dB | -13.2 / -1.4 dB | a fifth |
+
+  For comparison, the owner's masters sit at -2.7 dB. The stems sum to the
+  mix with zero error. Building an example takes 0.40 s per 4 s on one
+  process, well within what 6 workers feed the GPU.
+- *Real recordings in every lane, not only vocals.* Source weights:
+  ccmixter-parts 4, guitar-techs 3, guitarset 3 (vocalset 6 and ccmixter 10
+  as before). Resulting draws:
+
+  | Lane | Draws |
+  |---|---|
+  | "other" | Slakh 64 %, ccMixter parts 15 %, renders 14 %, Guitar-TECHS 3.5 %, GuitarSet 3.3 % (at weight 1: Slakh 76 %, the real recordings 7 %) |
+  | bass | ccMixter 26 % |
+  | drums | ccMixter 6.5 %, the rendered breaks 2.6 % |
+
+- *The pick.* The trainer keeps a vocals-leak set (`runs\v6\leak.pt`,
+  `training.leak_set`), all of it with no vocals:
+  - "wide": 16 × 8 s of generated hardstyle, every stem but bass through its
+    own diffuser and the mix's side raised 5 dB.
+  - "real": 16 × 8 s of real instrumentals, ccMixter uploads from held-out
+    uploaders with their parts summed.
+
+  Each validation logs the share of 0.3–16 kHz that lands in vocals
+  (`leak_wide`, `leak_real`). best.pt is chosen on
+  `pick` = mean SDR - 0.05 dB × the mean leak in %. The same set scored
+  before the run (8 real clips then):
+
+  | Model | Wide leak | Real leak |
+  |---|---|---|
+  | v4 | 0.8 % | 19.5 % |
+  | v5 | 89 % | 20.1 % |
+
+- *After training* (`tools/desktop-run-v6.cmd`):
+  - Renders the 15 hardstyle songs and the 9 new test songs to
+    `C:\stems-listen`, because D: has 5.3 GB free.
+  - Builds one compare page with both sets.
+  - Scores v6 on v1's and v4's held-out sets, and v4 and v5 on v6's.
+  - Measures lane_bands, dips, cues and vocal_leak, plus the width probe
+    (`tools/probe_width.py`: the owner's vocal-free passages with the side
+    turned down step by step).
 
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not

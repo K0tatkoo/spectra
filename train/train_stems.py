@@ -40,7 +40,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ownstems.mixer import MixConfig  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
-from ownstems.training import MixStream, fixed_set, stems_loss, valid_signature, validate, worker_init  # noqa: E402
+from ownstems.training import (MixStream, fixed_set, leak_scores, leak_set, stems_loss,  # noqa: E402
+                               valid_signature, validate, worker_init)
 
 RATE = 44100
 
@@ -119,6 +120,10 @@ def main():
                     help="source weights. The default draws vocals about 45 %% from ccMixter's 24 h of real "
                          "produced a cappellas, 28 %% from VocalSet's 8 h of singing, 27 %% from LibriTTS-R's "
                          "48 h of speech (a clip counts its length, capped at a minute)")
+    ap.add_argument("--leak-clips", type=int, default=16,
+                    help="vocal-free clips per kind for the leak check (0 = none); see training.leak_set")
+    ap.add_argument("--leak-weight", type=float, default=0.05,
+                    help="dB of held-out mean SDR one percent of vocals leak costs when picking best.pt")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for the GPU (measured: 49x the server's CPUs)")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--bench-steps", type=int, default=5)
@@ -185,6 +190,18 @@ def main():
         print(f"held-out set: {len(valid['mix'])} songs ({int(valid['hardstyle'].sum())} hardstyle) "
               f"in {time.time() - t0:.0f} s, from {valid['signature']['clips']}", flush=True)
 
+    leak_path = out / "leak.pt"
+    leak = {}
+    if args.leak_clips > 0:
+        if leak_path.exists():
+            leak = torch.load(leak_path, weights_only=False)
+        else:
+            t0 = time.time()
+            leak = leak_set(args.root, 8.0, args.leak_clips, seed=777)
+            atomic_save(leak, leak_path)
+            print(f"leak check: {', '.join(f'{k} {len(v)}' for k, v in leak.items())} vocal-free clips "
+                  f"in {time.time() - t0:.0f} s", flush=True)
+
     # A new seed per start, so a resumed run hears new songs rather than the first ones again.
     stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step)
     loader = iter(DataLoader(stream, batch_size=args.batch, num_workers=args.workers, worker_init_fn=worker_init,
@@ -215,10 +232,16 @@ def main():
     def run_valid():
         nonlocal best
         t0 = time.time()
-        row = {"step": step, "valid": validate(ema, valid), "valid_seconds": round(time.time() - t0)}
+        row = {"step": step, "valid": validate(ema, valid)}
+        if leak:  # the pick: held-out mean SDR, less what leaks into vocals from music with none
+            row["valid"].update(leak_scores(ema, leak))
+            leaks = [row["valid"][f"leak_{k}"] for k in leak]
+            row["valid"]["pick"] = round(row["valid"]["mean_sdr"] - args.leak_weight * sum(leaks) / len(leaks), 3)
+        row["valid_seconds"] = round(time.time() - t0)
         log(row)
-        if row["valid"]["mean_sdr"] > best:
-            best = row["valid"]["mean_sdr"]
+        score = row["valid"].get("pick", row["valid"]["mean_sdr"])
+        if score > best:
+            best = score
             atomic_save({"step": step, "config": dataclasses.asdict(cfg), "ema": ema.state_dict(),
                          "valid": row["valid"], "seconds": args.seconds}, out / "best.pt")
         save()
