@@ -218,8 +218,14 @@ break jobs would have loaded the whole catalog in every worker (~0.4 GB each)
 with the commit charge at 46 of 50 GB beside v5, so E-GMD is now read from its
 own catalog and ledger rows only. D: has 23.9 GB free.
 
-Before v6: index `ccmixter-parts`, `guitar-techs` and `rendered-instruments`
-once v5 is done; rename "other" to "instruments" (code and the app's lane
+Indexed (2026-11-28, after v5, 70 s): `ccmixter-parts` 1,016 clips, 49.3 h
+(the three excluded uploads skipped); `guitar-techs` 204 clips, 9.4 h;
+`rendered-instruments` 3,960 clips, 44.0 h. The "other" lane's train hours
+from real recordings and renders other than Slakh now: ccMixter 27.3, the
+renders 34.6, Guitar-TECHS 8.4, GuitarSet 2.6 (Slakh 665.3); drums gain
+ccMixter 11.2 h and the breaks 5.2 h, bass ccMixter 6.9 h.
+
+Before v6: rename "other" to "instruments" (code and the app's lane
 label); set the mixer's source weights for the new pools. After v5 (see "v5
 result"): a real-song check that needs no stems, run during training, so that
 generated-song scores alone don't pick the checkpoint.
