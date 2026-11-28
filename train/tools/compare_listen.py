@@ -9,6 +9,9 @@ splitter's synth_<name>.wav and {vocals,other}_without_synth_<name>.wav. The app
 are StemgenRT's drums and bass, the splitter's synth, and vocals and other with the synth taken
 out; `hs-last` is the splitter the app ships (fourth-hardstyle, last checkpoint).
 
+--ours and --app repeat in pairs (the first --ours with the first --app, ...), so one page can hold
+the hardstyle set and other test songs; songs keep the order of the pairs.
+
 Writes <out>/<song>/{mix,app_<lane>,v0_<lane>}.mp3 and <out>/index.html: per song, pick a lane
 and flip between the two at the same moment. Lanes are mono on both sides (the app's are), and
 each song gets one gain for all its files so neither side is louder by processing. The songs are
@@ -57,17 +60,21 @@ def write(path: Path, x: np.ndarray, fmt: str) -> None:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ours", required=True, type=Path)
-    ap.add_argument("--app", required=True, type=Path)
+    ap.add_argument("--ours", required=True, type=Path, action="append", help="repeatable, paired with --app")
+    ap.add_argument("--app", required=True, type=Path, action="append")
     ap.add_argument("--splitter", default="hs-last")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--label", default="v0", help="what to call our model on the page")
     args = ap.parse_args()
     fmt = "mp3" if "MP3" in sf.available_formats() else "flac"
     args.out.mkdir(parents=True, exist_ok=True)
+    if len(args.ours) != len(args.app):
+        raise SystemExit("--ours and --app come in pairs")
     songs = []
-    for d in sorted(p for p in args.ours.iterdir() if (p / "mix.wav").exists()):
-        app_dir = args.app / safe(d.name)
+    pairs = [(d, app_root) for ours_root, app_root in zip(args.ours, args.app)
+             for d in sorted(p for p in ours_root.iterdir() if (p / "mix.wav").exists())]
+    for d, app_root in pairs:
+        app_dir = app_root / safe(d.name)
         app = app_files(app_dir, args.splitter)
         missing = [str(p) for p in app.values() if not p.exists()]
         if missing:
