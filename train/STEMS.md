@@ -770,6 +770,76 @@ recorded = vocals", and on a real master everything sounds recorded. Held-out
 scores on generated songs can't see this, so they can't pick the checkpoint.
 v4 stays the best model on real songs.
 
+**v5 by ear (the owner, 2026-11-28):** synth "completely broken": nearly always
+silent or leaking (Primeshock 2:58), clear for a few seconds now and then
+(Scrap Attack 4:05). Bass fixed / good enough, but tinny, and it may change
+the app's wave view. Vocals let a lot of background through. Drums quiet all
+the time, though on song 2 near 1:44 they sometimes pick up drums and cymbals
+correctly.
+
+**Why v5's vocals take everything: diffuse stereo (measured 2026-11-28).**
+- *Not the codec, clipping or level.* `tools/probe_vocal_leak.py` feeds
+  music with no vocals to v4 and v5. Generated hardstyle and catalog mixes
+  went 0–1 % to vocals, as is, through MP3 at two qualities, a clipped
+  master, both, a reverb on the whole mix or a noise floor. Real instrumental
+  recordings (one ccMixter upload's parts summed): v5 12–16 %, v4 3–6 %,
+  with the same variants.
+- *The owner's vocal-free passages* (32 × 8 s where the app's vocals sit
+  > 20 dB under the mix; v4 / v5 vocals share of 0.3–16 kHz):
+
+  | Change | v4 vocals | v5 vocals |
+  |---|---|---|
+  | as is | 16 % | 64 % |
+  | side -3 dB | 27 % | 34 % |
+  | side -6 dB | 27 % | 19 % |
+  | side -10 dB | 13 % | 10 % |
+  | mono | 5 % | 4 % |
+
+  Other changes, on the first 5 passages (v5, 66 % as is): 10 dB quieter
+  66 %, louder and clipped 52 %, time-reversed 78 %, cut into shuffled 0.5 s
+  pieces 74 %, 1 s chunks of context 78 %. Neither melody nor timing decides
+  it: v5 picks vocals from the stereo image.
+- *Reproduced on generated hardstyle* (24 × 8 s, no vocals; v4 / v5 vocals
+  share):
+
+  | Change | Vocals v4 / v5 | Mix width (side vs mid) |
+  |---|---|---|
+  | as is | 1 / 0 % | -8.6 dB |
+  | whole mix's side +5 dB | 1 / 0 % | -3.6 dB |
+  | synth's side +9 dB, Haas or L/R detune | 0–1 / 0–4 % | — |
+  | synth made diffuse | 0 / 1 % | -3.8 dB |
+  | synth made diffuse, side +5 dB | 0 / 23 % | 1.1 dB |
+  | all but bass made diffuse | 4 / 20 % | -1.7 dB |
+  | all but bass made diffuse, side +5 dB | 5 / 61 % | 3.3 dB |
+
+  "Diffuse" here means each channel goes through its own short random-phase
+  diffuser, so left and right carry the same spectrum but are no longer
+  copies of each other.
+- *Where it was learned.* The mixer's `_reverb` uses an independent noise
+  impulse per channel, fully diffuse. `vocal_chain` puts 70 % of vocals
+  through it (plus a double panned apart 35 % of the time). Catalog synth,
+  "other" and drums get it 30 % of the time, and generated hardstyle stems
+  never do (`_colour(catalog=False)` skips it). Generated synths are wide
+  (median -5.3 dB side against mid above 300 Hz, the widest lane in
+  training), but their width comes from panned, detuned unison voices: far
+  more alike between left and right than a reverb. Training mixes as a whole
+  sit at a median -7.5 dB (generated) and -13.3 dB (catalog); the owner's
+  masters at -2.7 dB (-5.8 to -0.4), their vocal-free passages at -1.4 dB. So
+  in training, wide and diffuse sound almost always meant vocals. v4 learned
+  this too, but much more weakly (16 % on the passages).
+- *The bass's "tin can" tone* (15 songs, bass lane per band against its own
+  0–120 Hz): v5 is +4.4 dB at 250–500 Hz, +2.8 at 500–1000, -6 at 1–2 kHz
+  and -9 at 2–4 kHz against the app. A boxy low-mid hump with no top harmonics
+  (v4 is the same). It also holds 41 % of the mix's 120–250 Hz (app 19 %).
+
+For v6, from this: every lane gets diffuse space as often as vocals do
+(the same reverb on generated synths and drums, a decorrelating widener on
+synths), vocals are sometimes dry and centred, and whole mixes get a random
+width (side gain applied to every stem alike, so the sum stays exact) up to
+the owner's masters' -1 dB. A stem-free check for the trainer's validation:
+the diffuse, wide, vocal-free generated songs from the table, where anything
+in vocals is a leak.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
