@@ -55,17 +55,26 @@ def hash_all(paths: list[Path], workers: int = 8) -> dict[Path, str]:
 
 def artifacts_for(ledger: Ledger, mod, files: list[Path], ids: list[str], workers: int,
                   credit: str | None = None, published: dict[Path, str] | None = None) -> list[Artifact]:
-    hashes = hash_all(files, workers)
-    return [ledger.make(id=i, path=f, source=mod.NAME, licence=mod.LICENCE, licence_url=mod.LICENCE_URL,
+    """Ledger entries for these files. A file the ledger already holds under the same id and size
+    keeps its entry (and hash), so indexing a source again hashes only what is new (v7 added
+    Slakh's synth FX: re-hashing its 100 GB would take an hour)."""
+    known = {}
+    for f, i in zip(files, ids):
+        a = ledger.artifacts.get(i)
+        if a is not None and a.source == mod.NAME and a.bytes == f.stat().st_size:
+            known[f] = a
+    hashes = hash_all([f for f in files if f not in known], workers)
+    return [known[f] if f in known else
+            ledger.make(id=i, path=f, source=mod.NAME, licence=mod.LICENCE, licence_url=mod.LICENCE_URL,
                         credit=credit or mod.CREDIT, origin=mod.ORIGIN, sha256=hashes[f],
                         published_checksum=(published or {}).get(f, ""))
             for f, i in zip(files, ids)]
 
 
 def registry() -> dict:
-    from . import (ccmixter, ccmixter_parts, egmd, generated, guitar_techs, guitarset, librittsr,
+    from . import (ccmixter, ccmixter_parts, ccmixter_synth, egmd, generated, guitar_techs, guitarset, librittsr,
                    rendered_instruments, slakh, vocalset)
 
     mods = (slakh, egmd, vocalset, guitarset, librittsr, ccmixter, generated, ccmixter_parts, guitar_techs,
-            rendered_instruments)
+            rendered_instruments, ccmixter_synth)
     return {m.NAME: m for m in mods}

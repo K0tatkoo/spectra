@@ -10,11 +10,13 @@ published one. A copy made that way (the synth-lane runs left one on the
 desktop) can be adopted instead of downloaded again: `fetch --adopt <dir>`
 moves it in, refusing one without DOWNLOAD_DONE.
 
-Stems: drums → drums; the Bass class → bass; Synth Lead / Synth Pad, and the GM
-programs that are synth patches filed under other families (SynthStrings 1/2,
-Synth Voice, SynthBrass 1/2, see prepare/relabel_slakh.py) → synth; Synth
-Effects and Sound Effects are left out; everything else → other. Slakh's own
-split: train → train, validation and test → valid. Group = the track.
+Stems: drums → drums; the Bass class → bass; Synth Lead / Synth Pad, Synth
+Effects (since v7: the owner hears synth FX as synth, and v6 sent them to drums),
+and the GM programs that are synth patches filed under other families
+(SynthStrings 1/2, Synth Voice, SynthBrass 1/2, see prepare/relabel_slakh.py) →
+synth; Sound Effects (birds, applause, a telephone…) are left out; everything
+else → other. Slakh's own split: train → train, validation and test → valid.
+Group = the track.
 """
 
 from __future__ import annotations
@@ -48,9 +50,9 @@ def stem_of(meta: dict) -> str | None:
         return "drums"
     if c == "bass":
         return "bass"
-    if "effects" in c:
+    if c == "sound effects":
         return None
-    if c in ("synth lead", "synth pad") or meta.get("program_num") in SYNTH_PROGRAMS:
+    if c in ("synth lead", "synth pad", "synth effects") or meta.get("program_num") in SYNTH_PROGRAMS:
         return "synth"
     return "other"
 

@@ -41,7 +41,7 @@ from ownstems.mixer import MixConfig  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
 from ownstems.training import (MixStream, fixed_set, leak_scores, leak_set, stems_loss,  # noqa: E402
-                               valid_signature, validate, worker_init)
+                               synth_scores, synth_set, valid_signature, validate, worker_init)
 
 RATE = 44100
 
@@ -124,6 +124,14 @@ def main():
                     help="vocal-free clips per kind for the leak check (0 = none); see training.leak_set")
     ap.add_argument("--leak-weight", type=float, default=0.05,
                     help="dB of held-out mean SDR one percent of vocals leak costs when picking best.pt")
+    ap.add_argument("--synth-clips", type=int, default=16,
+                    help="real held-out synth parts over generated beats for the synth check (0 = none); "
+                         "see training.synth_set")
+    ap.add_argument("--synth-weight", type=float, default=0.3,
+                    help="dB of pick per dB of the synth lane's SDR on the real synth check")
+    ap.add_argument("--init", type=Path,
+                    help="start a new run from these weights (a best.pt or checkpoint.pt), with a fresh optimiser "
+                         "and schedule: v7 on starts from v6 (the owner's rule, 2026-11-29)")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for the GPU (measured: 49x the server's CPUs)")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--bench-steps", type=int, default=5)
@@ -143,7 +151,10 @@ def main():
     if args.resume and ckpt is None:
         print("no checkpoint to resume; starting fresh", flush=True)
 
-    cfg = ModelConfig(**ckpt["config"]) if ckpt else ModelConfig.preset(args.preset)
+    init = None
+    if not ckpt and args.init:
+        init = torch.load(args.init, map_location="cpu", weights_only=False)
+    cfg = ModelConfig(**ckpt["config"]) if ckpt else ModelConfig(**init["config"]) if init else ModelConfig.preset(args.preset)
     dev = torch.device(args.device)
     if dev.type == "cuda":  # TF32 matrix maths on the GPU's tensor cores: same results to ~3 digits
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -155,6 +166,9 @@ def main():
         net.load_state_dict(ckpt["net"])
         opt.load_state_dict(ckpt["opt"])
         step, best = ckpt["step"], ckpt.get("best", -1e9)
+    if init:  # the starting weights are the earlier run's averaged ones (best.pt keeps only those)
+        net.load_state_dict(init["ema"])
+        print(f"weights from {args.init} (its step {init.get('step')})", flush=True)
     ema = copy.deepcopy(net)
     if ckpt:
         ema.load_state_dict(ckpt["ema"])
@@ -202,6 +216,19 @@ def main():
             print(f"leak check: {', '.join(f'{k} {len(v)}' for k, v in leak.items())} vocal-free clips "
                   f"in {time.time() - t0:.0f} s", flush=True)
 
+    synth_path = out / "synth.pt"
+    synth = {}
+    if args.synth_clips > 0:
+        if synth_path.exists():
+            synth = torch.load(synth_path, weights_only=False)
+        else:
+            t0 = time.time()
+            synth = synth_set(args.root, 8.0, args.synth_clips, seed=778)
+            if synth:
+                atomic_save(synth, synth_path)
+            print(f"synth check: {len(synth.get('mix', []))} real held-out synth clips in {time.time() - t0:.0f} s",
+                  flush=True)
+
     # A new seed per start, so a resumed run hears new songs rather than the first ones again.
     stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step)
     loader = iter(DataLoader(stream, batch_size=args.batch, num_workers=args.workers, worker_init_fn=worker_init,
@@ -237,6 +264,10 @@ def main():
             row["valid"].update(leak_scores(ema, leak))
             leaks = [row["valid"][f"leak_{k}"] for k in leak]
             row["valid"]["pick"] = round(row["valid"]["mean_sdr"] - args.leak_weight * sum(leaks) / len(leaks), 3)
+        if synth:  # and (v7) the synth lane on real synths over a beat
+            row["valid"].update(synth_scores(ema, synth))
+            row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
+                                         + args.synth_weight * row["valid"]["synth_real_sdr"], 3)
         row["valid_seconds"] = round(time.time() - t0)
         log(row)
         score = row["valid"].get("pick", row["valid"]["mean_sdr"])

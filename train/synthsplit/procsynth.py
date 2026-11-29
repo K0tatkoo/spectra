@@ -19,6 +19,13 @@ effects synths are seldom heard without.
 - Music: a tempo, key and scale; a chord progression; leads (repeating
   motifs), pads, arpeggios, stabs and supersaw chords over it, coming and
   going in sections so a song also has stretches with no synth.
+- Since v7 of the stem model (train/STEMS.md, "v7"): anthem leads (a unison
+  saw stack drowned in a long hall, as euphoric hardstyle leads are), raw
+  screeches (driven, combed, bent), vocal-like formant leads (a saw or pulse
+  through moving vowel formants, with glide and vibrato: an otamatone or a
+  talkbox) and FX (noise risers and downlifters, filter sweeps, impacts,
+  zaps). v6 sent real anthem leads to "other" and synth FX to drums, and had
+  never heard an otamatone.
 
 Only leads and pads, as the splitter's target defines synth: nothing below
 G2, so synth bass never comes up. Everything is drawn from the `rng` given, so
@@ -41,8 +48,9 @@ SCALES = {
     "mixolydian": (0, 2, 4, 5, 7, 9, 10), "pent_minor": (0, 3, 5, 7, 10), "pent_major": (0, 2, 4, 7, 9),
 }
 LOWEST = 43  # G2: below this a synth is bass, which the target leaves out
-KINDS = ("lead", "pad", "arp", "stab", "supersaw")
-KIND_P = (0.3, 0.2, 0.2, 0.12, 0.18)
+KINDS = ("lead", "pad", "arp", "stab", "supersaw", "anthem", "screech", "formant", "fx")
+KIND_P = (0.22, 0.16, 0.15, 0.09, 0.12, 0.08, 0.05, 0.06, 0.07)
+COUNT_P = (0.55, 0.35, 0.1)  # how many parts play at once: 1, 2 or 3
 
 
 @dataclass
@@ -228,7 +236,8 @@ def supersaw_notes(rng, mu: Music, active: np.ndarray, centre: int) -> list[Note
     return notes
 
 
-NOTES = {"lead": lead_notes, "pad": pad_notes, "arp": arp_notes, "stab": stab_notes, "supersaw": supersaw_notes}
+NOTES = {"lead": lead_notes, "pad": pad_notes, "arp": arp_notes, "stab": stab_notes, "supersaw": supersaw_notes,
+         "anthem": lead_notes, "screech": lead_notes, "formant": lead_notes}
 
 
 # -- oscillators -------------------------------------------------------------------
@@ -418,7 +427,7 @@ def random_patch(rng, kind: str) -> Patch:
     }
     if kind == "lead" and rng.random() < 0.1:
         fx["drive"] = "screech"
-    return Patch(
+    p = Patch(
         kind=kind, oscs=oscs, unison=unison, spread=spread, width=width,
         noise=u(0.02, 0.3) if rng.random() < 0.15 else 0.0,
         adsr=adsr, filt=filt, poles=int(choice([1, 2])), cutoff=float(np.exp(u(np.log(300), np.log(8000)))),
@@ -434,6 +443,55 @@ def random_patch(rng, kind: str) -> Patch:
         centre=centre,
         fx=fx,
     )
+    if kind in ("anthem", "screech", "formant"):
+        _special(rng, p)
+    return p
+
+
+def _special(rng, p: Patch) -> None:
+    """The v7 kinds' own sound, over what random_patch drew."""
+    u = rng.uniform
+    lead_adsr = (u(0.001, 0.03), u(0.1, 0.6), u(0.6, 1.0), u(0.08, 0.6))
+    if p.kind == "anthem":  # a big unison saw lead in a long hall
+        p.oscs = [Osc("saw", 1.0)] + ([Osc("saw", u(0.3, 0.7), octave=1)] if rng.random() < 0.4 else [])
+        p.unison, p.spread, p.width = int(rng.integers(5, 10)), u(12, 40), u(0.6, 1.0)
+        p.adsr, p.centre = lead_adsr, int(rng.integers(64, 80))
+        p.filt, p.cutoff, p.res, p.fenv = "lp", float(np.exp(u(np.log(2000), np.log(10000)))), u(0.707, 2.0), u(0.0, 2.0)
+        p.vibrato = (u(4.5, 6.5), u(5, 25), u(0.1, 0.4)) if rng.random() < 0.3 else (0, 0, 0)
+        p.pitch_env = (float(rng.choice([12, -12, 7])), u(0.02, 0.12)) if rng.random() < 0.2 else (0.0, 0.0)
+        p.fx.update(drive="soft" if rng.random() < 0.2 else "", reverb=True, long_reverb=True,
+                    delay=rng.random() < 0.6, chorus=rng.random() < 0.3, pump=rng.random() < 0.4,
+                    highpass=rng.random() < 0.7, gate=False, crush=False)
+    elif p.kind == "screech":  # rawstyle: driven hard, combed, bent and wobbled
+        k = str(rng.choice(["saw", "pulse", "fm"], p=[0.5, 0.2, 0.3]))
+        o = Osc(k, 1.0)
+        if k == "fm":
+            o.ratio, o.index = float(rng.choice([1, 2, 3, 0.5, 1.5])), u(1.0, 6.0)
+        if k == "pulse":
+            o.pw = u(0.1, 0.5)
+        p.oscs, p.unison, p.spread, p.width = [o], int(rng.choice([1, 1, 2, 3])), u(5, 20), u(0.0, 0.6)
+        p.adsr, p.centre, p.mono = lead_adsr, int(rng.integers(64, 84)), rng.random() < 0.6
+        p.filt, p.res, p.poles = str(rng.choice(["bp", "lp"])), u(2.0, 8.0), 2
+        p.cutoff = float(np.exp(u(np.log(600), np.log(5000))))
+        p.flfo = (u(3.0, 16.0), u(0.5, 2.0)) if rng.random() < 0.5 else (0.0, 0.0)
+        p.pitch_env = (float(rng.choice([-12, 12, 24, 7, -7])), u(0.02, 0.2)) if rng.random() < 0.4 else (0.0, 0.0)
+        p.glide = u(0.03, 0.25)
+        p.fx.update(drive="screech", comb=rng.random() < 0.5, reverb=rng.random() < 0.6, delay=rng.random() < 0.3,
+                    chorus=False, gate=False, highpass=True)
+    else:  # formant: a voice-like lead, an otamatone or a talkbox
+        k = str(rng.choice(["saw", "pulse"]))
+        o = Osc(k, 1.0)
+        if k == "pulse":
+            o.pw = u(0.1, 0.35)
+        p.oscs, p.unison, p.spread, p.width = [o], int(rng.choice([1, 1, 1, 2])), u(3, 12), u(0.0, 0.4)
+        p.adsr = (u(0.005, 0.06), u(0.1, 0.5), u(0.6, 1.0), u(0.05, 0.3))
+        p.centre, p.mono, p.glide = int(rng.integers(62, 80)), True, u(0.04, 0.35)
+        p.filt, p.fenv, p.noise = "none", 0.0, (u(0.01, 0.06) if rng.random() < 0.3 else 0.0)
+        p.vibrato = (u(4.5, 7.5), u(15, 70), u(0.05, 0.3)) if rng.random() < 0.7 else (0, 0, 0)
+        p.pitch_env = (0.0, 0.0)
+        p.fx.update(formant=True, drive="soft" if rng.random() < 0.25 else "", chorus=rng.random() < 0.2,
+                    delay=rng.random() < 0.3, reverb=rng.random() < 0.6, highpass=True, gate=False, crush=False,
+                    pump=False)
 
 
 # -- rendering -----------------------------------------------------------------------
@@ -629,8 +687,9 @@ def delay(x: np.ndarray, mu: Music, rng) -> np.ndarray:
     return x + rng.uniform(0.2, 0.6) * wet
 
 
-def reverb(x: np.ndarray, rng) -> np.ndarray:
-    t60 = rng.uniform(0.4, 4.0)
+def reverb(x: np.ndarray, rng, long: bool = False) -> np.ndarray:
+    """A noise-tail room; `long` is a big hall, wetter (anthem leads, FX)."""
+    t60 = rng.uniform(0.4, 4.0) if not long else rng.uniform(2.0, 5.5)
     n = int(min(t60, 3.0) * SR)
     t = np.arange(n) / SR
     ir = rng.standard_normal((2, n)) * np.exp(-6.9 * t / t60)
@@ -640,7 +699,121 @@ def reverb(x: np.ndarray, rng) -> np.ndarray:
     ir = np.concatenate([np.zeros((2, pre)), ir], axis=1)
     ir /= np.sqrt(np.sum(ir ** 2, axis=1, keepdims=True)) + 1e-9
     wet = np.stack([signal.oaconvolve(x[c], ir[c])[: x.shape[-1]] for c in range(2)])
-    return x + rng.uniform(0.15, 0.6) * wet
+    return x + (rng.uniform(0.15, 0.6) if not long else rng.uniform(0.4, 0.9)) * wet
+
+
+VOWELS = {"a": (800, 1150, 2900), "e": (400, 1700, 2600), "i": (300, 2200, 3000), "o": (450, 800, 2830),
+          "u": (325, 700, 2530)}
+
+
+def formant(x: np.ndarray, mu: Music, rng) -> np.ndarray:
+    """Three band-passes at vowel formants, moving between two vowels: a wah, a mouth that opens on
+    every beat (an otamatone squeezed), or a slow turn."""
+    n = x.shape[-1]
+    t = np.arange(n) / SR
+    names = list(VOWELS)
+    i, j = rng.choice(len(names), 2, replace=False)
+    v0, v1 = VOWELS[names[int(i)]], VOWELS[names[int(j)]]
+    mode = int(rng.integers(3))
+    if mode == 0:
+        m = 0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.2, 3.0) * t + rng.uniform(0, 6.3))
+    elif mode == 1:
+        step = mu.beat * float(rng.choice([0.5, 1.0, 2.0]))
+        m = 1 - np.exp(-(t % step) / rng.uniform(0.04, 0.3))
+    else:
+        m = np.clip(t / max(n / SR, 1e-3), 0, 1)
+    size = rng.uniform(0.85, 1.25)  # a smaller or larger "mouth"
+    y = rng.uniform(0.05, 0.2) * x
+    for k, g in enumerate((1.0, 0.6, 0.3)):
+        fc = (v0[k] + (v1[k] - v0[k]) * m) * size
+        y = y + g * moving_filter(x, "bp", fc, rng.uniform(3, 8) if k == 0 else rng.uniform(5, 12), 1, block=128)
+    return y
+
+
+def comb(x: np.ndarray, rng) -> np.ndarray:
+    """A metallic comb: a few echoes 1-8 ms apart, each quieter (a feedback comb, truncated)."""
+    d = int(rng.uniform(0.001, 0.008) * SR)
+    g = rng.uniform(0.5, 0.85) * (1 if rng.random() < 0.7 else -1)
+    y = x.copy()
+    for k in range(1, 7):
+        y[:, k * d:] += g ** k * x[:, :-k * d]
+    return y
+
+
+def _noise_band(rng, n: int, cutoff: np.ndarray, kind: str, q: float) -> np.ndarray:
+    """Stereo noise (the two sides unrelated, as wide FX are) through a moving filter."""
+    return moving_filter(rng.standard_normal((2, n)), kind, np.clip(cutoff, 40.0, NYQ * 0.9), q, 2, block=128)
+
+
+def render_fx(rng, mu: Music, total: int) -> tuple[np.ndarray, str]:
+    """Synth FX over the song: noise risers and downlifters, filter sweeps, impacts, zaps."""
+    out = np.zeros((2, total))
+    t_end = total / SR
+    names = [str(k) for k in rng.choice(["riser", "downlifter", "sweep", "impact", "zap"], size=int(rng.integers(1, 3)),
+                                        p=[0.3, 0.2, 0.2, 0.15, 0.15])]
+    for name in names:
+        if name in ("riser", "downlifter"):
+            span = float(rng.choice([1, 2, 2, 4, 8])) * mu.bar
+            n = int(span * SR)
+            start = rng.uniform(-0.7 * span, max(0.0, t_end - 0.3 * span))
+            u = np.linspace(0, 1, n) if name == "riser" else np.linspace(1, 0, n)
+            hi = rng.uniform(5000, 14000)
+            cutoff = 150 * (hi / 150) ** (u ** rng.uniform(0.6, 2.0))
+            kind = str(rng.choice(["bp", "hp", "lp"], p=[0.4, 0.3, 0.3]))
+            ev = _noise_band(rng, n, cutoff * (0.3 if kind == "hp" else 1.0), kind, rng.uniform(0.7, 3.0))
+            if rng.random() < 0.4:  # a tonal riser on top: a saw stack bending up (or down) an octave or two
+                m0 = rng.uniform(60, 80)
+                semis = m0 + rng.choice([12, 24]) * (u ** 1.5)
+                f = 440.0 * 2.0 ** ((semis - 69) / 12)
+                tone = sum(osc_saw(f * 2 ** (c / 1200), rng.random()) for c in (-20, -7, 0, 7, 20)) / 5
+                ev = ev + rng.uniform(0.3, 1.0) * np.stack([tone, np.roll(tone, int(rng.integers(50, 400)))])
+            ev = ev * (u ** rng.uniform(1.0, 3.0))
+        elif name == "sweep":
+            n = int(rng.uniform(0.5, 1.0) * total)
+            start = rng.uniform(0, t_end - n / SR)
+            tt = np.arange(n) / SR
+            lfo = 0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.05, 0.5) * tt + rng.uniform(0, 6.3))
+            ev = _noise_band(rng, n, 300 * (8000 / 300) ** lfo, "bp", rng.uniform(1.0, 4.0))
+            ev = ev * np.minimum(1.0, np.minimum(tt, tt[::-1]) / 0.3)
+        elif name == "impact":
+            n = int(rng.uniform(1.0, 2.5) * SR)
+            start = rng.uniform(0, max(0.0, t_end - 0.5))
+            tt = np.arange(n) / SR
+            burst = rng.standard_normal((2, n)) * np.exp(-tt / rng.uniform(0.08, 0.5))
+            burst = signal.sosfilt(signal.butter(2, rng.uniform(300, 1200), "hp", fs=SR, output="sos"), burst, axis=-1)
+            f = 110 + (rng.uniform(250, 500) - 110) * np.exp(-tt / rng.uniform(0.03, 0.15))
+            boom = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-tt / rng.uniform(0.2, 0.8))
+            ev = rng.uniform(0.3, 1.0) * burst + np.stack([boom, boom])
+        else:  # zap: fast pitch drops on a grid
+            step = mu.beat * float(rng.choice([0.5, 1.0, 2.0]))
+            ln = int(rng.uniform(0.05, 0.3) * SR)
+            tt = np.arange(ln) / SR
+            f = rng.uniform(200, 600) + rng.uniform(2000, 6000) * np.exp(-tt / rng.uniform(0.02, 0.1))
+            z = (osc_saw if rng.random() < 0.5 else osc_sine)(f, 0.0) * np.exp(-tt / (ln / SR / 3))
+            n = total
+            start = 0.0
+            ev = np.zeros((2, n))
+            on = mu.sections(rng)
+            pan = rng.uniform(-0.6, 0.6)
+            for s in np.arange(rng.uniform(0, step), t_end, step):
+                if on[min(int(s / mu.bar), mu.bars - 1)] and int(s * SR) + ln < n:
+                    a = int(s * SR)
+                    ev[0, a:a + ln] += z * (1 - pan) / 2
+                    ev[1, a:a + ln] += z * (1 + pan) / 2
+        s0 = int(start * SR)
+        a, b = max(0, s0), min(total, s0 + ev.shape[1])
+        if b > a:
+            out[:, a:b] += ev[:, a - s0:b - s0] / (np.sqrt(np.mean(ev ** 2)) + 1e-9) * 10 ** (rng.uniform(-6, 0) / 20)
+    out = signal.sosfilt(signal.butter(2, rng.uniform(90, 200), "hp", fs=SR, output="sos"), out, axis=-1)
+    if rng.random() < 0.3:
+        out = delay(out, mu, rng)
+    if rng.random() < 0.7:
+        out = reverb(out, rng, long=rng.random() < 0.5)
+    out = np.nan_to_num(out)
+    loud = np.sqrt(np.mean(np.square(out), axis=0))
+    playing = loud > 1e-4 * (loud.max() + 1e-12)
+    rms = float(np.sqrt(np.mean(np.square(out[:, playing])))) if playing.any() else 0.0
+    return (out / rms if rms > 0 else out), "fx:" + "+".join(names)
 
 
 def pump(x: np.ndarray, mu: Music, rng) -> np.ndarray:
@@ -665,6 +838,8 @@ def trance_gate(x: np.ndarray, mu: Music, rng) -> np.ndarray:
 
 def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]:
     """One synth part over the whole song, stereo (2, total), RMS 1 where it plays."""
+    if kind == "fx":
+        return render_fx(rng, mu, total)
     p = random_patch(rng, kind)
     notes = NOTES[kind](rng, mu, mu.sections(rng), p.centre)
     if not notes:
@@ -683,10 +858,14 @@ def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]
             cutoff = np.clip(cutoff * 0.3, 40.0, 4000.0)
         x = moving_filter(x, p.filt, cutoff, p.res, p.poles)
     fx = p.fx
+    if fx.get("formant"):
+        x = formant(x, mu, rng)
     if fx.get("drive"):
         x = drive(x, fx["drive"], rng)
         if fx["drive"] == "screech":
             x = moving_filter(x, "bp", np.full(total, rng.uniform(800, 3000)), rng.uniform(1, 4), 1) * 2 + 0.3 * x
+    if fx.get("comb"):
+        x = comb(x, rng)
     if fx.get("crush"):
         bits = rng.uniform(4, 10)
         hold = int(rng.integers(1, 6))
@@ -704,7 +883,7 @@ def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]
     if fx.get("delay"):
         x = delay(x, mu, rng)
     if fx.get("reverb"):
-        x = reverb(x, rng)
+        x = reverb(x, rng, long=bool(fx.get("long_reverb")))
     x = np.nan_to_num(x)
     loud = np.sqrt(np.mean(np.square(x), axis=0))
     playing = loud > 1e-4 * (loud.max() + 1e-12)
@@ -712,12 +891,14 @@ def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]
     return (x / rms if rms > 0 else x), p.describe()
 
 
-def render_synths(rng, seconds: float, mu: Music | None = None, kind_p=KIND_P) -> tuple[np.ndarray, dict]:
+def render_synths(rng, seconds: float, mu: Music | None = None, kind_p=KIND_P,
+                  count_p=COUNT_P) -> tuple[np.ndarray, dict]:
     """1–3 synth parts over one piece of music -> stereo float32 (2, N), peak ≤ 1, and what was played.
-    `mu` lets the caller share the tempo and key (synthsplit/hardstyle.py's drums); `kind_p` weighs KINDS."""
+    `mu` lets the caller share the tempo and key (synthsplit/hardstyle.py's drums); `kind_p` weighs KINDS,
+    `count_p` how many parts play at once."""
     mu = mu or Music(rng, seconds)
     total = int(seconds * SR)
-    count = int(rng.choice([1, 2, 3], p=[0.55, 0.35, 0.1]))
+    count = int(rng.choice([1, 2, 3], p=count_p))
     kinds = [str(k) for k in rng.choice(KINDS, size=count, p=kind_p)]
     out = np.zeros((2, total))
     parts = []

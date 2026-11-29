@@ -34,7 +34,9 @@ from .procsynth import SR, Music
 
 SCALES = ("minor", "harmonic_minor", "phrygian", "dorian")
 # Hardstyle songs lean on leads and supersaws (procsynth.KINDS: lead, pad, arp, stab, supersaw).
-KIND_P = (0.35, 0.15, 0.08, 0.1, 0.32)
+# lead, pad, arp, stab, supersaw (as before v7), then v7's anthem leads, screeches, formant leads, FX
+KIND_P = (0.217, 0.093, 0.05, 0.062, 0.198, 0.14, 0.1, 0.05, 0.09)
+COUNT_P = (0.4, 0.4, 0.2)  # hardstyle drops stack more parts than procsynth's default
 
 
 def music(rng, seconds: float) -> Music:

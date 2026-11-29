@@ -154,6 +154,80 @@ def leak_scores(net, leak: dict, batch: int = 4) -> dict:
     return out
 
 
+def synth_set(root, seconds: float, count: int, seed: int) -> dict:
+    """Real synths in a mix, built once and kept like the held-out set (v7). v6 sent the owner's real
+    anthem leads to "other" and lost synths under the kick (train/STEMS.md, "Where v6's synth goes"),
+    and its held-out songs, all made up, could not see it. Each clip: a held-out ccMixter synth or
+    synth-FX part (uploaders no model trains on), one window per uploader first, over the drums and
+    bass of a generated hardstyle song (no synth of its own, no vocals) at -6 to +3 dB against it.
+    Returns {"mix": (K, 2, N), "synth": (K, 2, N)}, or {} with no such parts in the catalog."""
+    from .audio import Library
+
+    lib = Library(root)
+    rng = np.random.default_rng(seed)
+    n = int(seconds * RATE)
+    pool = [c for c in lib.catalog.select(stem="synth", split="valid", source="ccmixter-synth") if c.seconds >= seconds + 1]
+    if not pool:
+        return {}
+    by: dict[str, list] = {}
+    for c in pool:
+        by.setdefault(c.group, []).append(c)
+    order = []
+    for k in range(max(len(v) for v in by.values())):  # one per uploader, then a second each, ...
+        for g in sorted(by, key=lambda g: rng.random()):
+            if k < len(by[g]):
+                order.append(by[g][int(rng.permutation(len(by[g]))[k])])
+    cfg = MixConfig(seconds=seconds, split="valid", song_catalog={"vocals": 0.0, "other": 0.0}, mix_width=0.0,
+                    mix_diffuse=0.0)
+    mixer = Mixer(lib, cfg)
+    s_i, d_i, b_i = STEMS.index("synth"), STEMS.index("drums"), STEMS.index("bass")
+    mixes, synths = [], []
+    for c in order:
+        if len(mixes) >= count:
+            break
+        try:
+            x = lib.open(c, float(rng.uniform(0, c.seconds - seconds)), seconds)
+        except Exception:
+            continue
+        x = (np.repeat(x[:1], 2, 0) if x.shape[0] == 1 else x[:2]).astype(np.float64)[:, :n]
+        if x.shape[1] < n or np.sqrt(np.mean(x ** 2)) < 1e-3:
+            continue
+        ex = mixer._song(rng)
+        beat = ex.stems[d_i].astype(np.float64) + ex.stems[b_i].astype(np.float64)
+        if not np.any(beat):
+            continue
+        x = x / np.sqrt(np.mean(x ** 2)) * np.sqrt(np.mean(beat ** 2)) * 10 ** (rng.uniform(-6, 3) / 20)
+        mix = x + beat
+        g = 10 ** (-12 / 20) / (np.sqrt(np.mean(mix ** 2)) + 1e-9)
+        mixes.append(mix * g)
+        synths.append(x * g)
+    if not mixes:
+        return {}
+    return {"mix": torch.from_numpy(np.stack(mixes).astype(np.float32)),
+            "synth": torch.from_numpy(np.stack(synths).astype(np.float32))}
+
+
+@torch.no_grad()
+def synth_scores(net, data: dict, batch: int = 4) -> dict:
+    """On synth_set: the synth lane's SDR against the real part (floored, as validate's), and the share
+    (%) of the part's band (0.2-8 kHz) the model leaves in the synth lane when it plays alone."""
+    net.eval()
+    dev = next(net.parameters()).device
+    s = STEMS.index("synth")
+    sdr, alone = [], torch.zeros(len(STEMS), dtype=torch.float64)
+    for i in range(0, len(data["mix"]), batch):
+        mix, ref = data["mix"][i:i + batch], data["synth"][i:i + batch]
+        est = net(mix.to(dev)).float().cpu()
+        sdr.append(floored_sdr(est[:, s:s + 1], ref.unsqueeze(1), mix)[:, 0])
+        est = net(ref.to(dev)).float()
+        spec = torch.fft.rfft(est, dim=-1).abs().square()
+        f = torch.fft.rfftfreq(est.shape[-1], 1 / RATE).to(dev)
+        alone += spec[..., (f >= 200) & (f < 8000)].sum((0, 2, 3)).double().cpu()
+    net.train()
+    return {"synth_real_sdr": round(float(torch.cat(sdr).mean()), 2),
+            "synth_alone": round(float(alone[s] / alone.sum() * 100), 1)}
+
+
 def _mag(x: torch.Tensor, n_fft: int, hop: int) -> torch.Tensor:
     """STFT magnitudes, with a floor of 1e-6 inside the square root.
 

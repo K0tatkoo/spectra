@@ -125,6 +125,11 @@ class MixConfig:
     mix_width_db: tuple[float, float] = (-14.0, 1.0)
     mix_width_gain_db: tuple[float, float] = (-9.0, 12.0)
     mix_diffuse: float = 0.15
+    # v7 (train/STEMS.md, "v7"): the chance a non-hardstyle example's synth is a generated part (every
+    # procsynth kind, any tempo) rather than a catalog clip, so generated synths are not heard only
+    # over hardstyle beats; and how many synth parts a generated hardstyle song stacks (1, 2, 3).
+    gen_synth: float = 0.3
+    song_synth_count_p: tuple[float, float, float] = (0.4, 0.4, 0.2)
 
 
 def _db(x: float) -> float:
@@ -401,7 +406,8 @@ class Mixer:
             bass += sub
         parts = {"drums": drums, "bass": bass.astype(np.float32)}
         if rng.random() >= 0.1:  # a tenth of the songs have no synth at all
-            synth, syn_info = procsynth.render_synths(rng, n / RATE, mu, kind_p=hardstyle.KIND_P)
+            synth, syn_info = procsynth.render_synths(rng, n / RATE, mu, kind_p=hardstyle.KIND_P,
+                                                      count_p=self.cfg.song_synth_count_p)
             if rng.random() < 0.85:
                 synth = hardstyle.sidechain(synth[:, :n], kenv, rng.uniform(0.3, 0.9))
             parts["synth"] = synth[:, :n]
@@ -428,7 +434,12 @@ class Mixer:
             if rng.random() < cfg.absent[stem]:
                 continue
             layers = []
-            for _ in range(2 if rng.random() < cfg.layered[stem] else 1):
+            if stem == "synth" and self.generators and rng.random() < cfg.gen_synth:
+                from synthsplit import procsynth  # a generated part at its own tempo, as catalog stems are
+
+                layers.append(procsynth.render_synths(rng, n / RATE)[0].astype(np.float64))
+                info["made"].append(stem)
+            for _ in range(0 if layers else (2 if rng.random() < cfg.layered[stem] else 1)):
                 x = self._catalog_audio(stem, rng, n, used, info)
                 if x is not None:
                     layers.append(x * _db(rng.uniform(-6, 0)))
