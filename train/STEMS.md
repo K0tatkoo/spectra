@@ -962,6 +962,70 @@ open questions are for the ear:
 - Are the vocals thin?
 - Does the bass hold at In The Cold 1:34?
 
+**v6 by ear (the owner, 2026-11-29):** "almost perfect, genuinely better in all
+aspects than today" (today = the app).
+- *Bass:* no noticeable cutting, lets nothing through, sounds natural.
+- *Vocals:* let almost nothing through, sound natural, much better than the
+  app.
+- *Drums:* picked up well. On BIOS a little of the synth's FX leaks into them.
+- *Synth is the main problem.* It is sometimes right but mostly goes quiet for
+  whole passages: In The Cold is worst, One Chance is nearly always quiet
+  (its vocals dim too). Sanctuary is perfect at 1:40 and not elsewhere. On Oh
+  Darling, synth and "other" keep trading the lead (an otamatone, which should
+  be synth). Inner City Life is nearly perfect. The more complex the song, the
+  worse the synth.
+- **v6 is the starting point for every next run.**
+
+**Where v6's synth goes (measured 2026-11-29).** The lanes always sum to the
+mix, so a quiet synth hands its sound to another lane.
+- *On the 24 songs* (`tools/synth_where.py`, `runs\v6\synth_where.json`):
+  wherever the app's synth plays, how 200 Hz–8 kHz splits between the lanes.
+  In v6 the synth sits a median 13 dB under the app's and more than 6 dB under
+  in 55 % of those frames.
+
+  | Lane | app | v4 | v5 | v6 |
+  |---|---|---|---|---|
+  | synth | 40 % | 47 % | 24 % | 21 % |
+  | other | 6 % | 3 % | 5 % | 14 % |
+  | vocals | 29 % | 31 % | 58 % | 31 % |
+  | bass | 1 % | 2 % | 2 % | 5 % |
+  | drums | 24 % | 17 % | 11 % | 29 % |
+
+  So v6's lost synth goes to "other" and drums. "Other" takes up to 22–28 %
+  on Scrap Attack, World of Madness and One Chance. Drums take 32–36 % on In
+  The Cold, Fight For Something and Her Voice. (On the vocal-heavy new songs
+  the app's own synth lane holds vocals, so those rows say less.)
+- *The app's synth lane fed alone* (`tools/probe_synth.py`, 72 windows where
+  it is loudest; the app's lanes are mono):
+
+  | Fed | v4 synth | v5 synth | v6 synth | v6 other | v6 vocals | v6 drums |
+  |---|---|---|---|---|---|---|
+  | synth alone | 75 % | 65 % | 61 % | 12 % | 24 % | 3 % |
+  | synth + the app's drums | 64 % | 60 % | 52 % | 10 % | 22 % | 15 % |
+  | the whole mix | 53 % | 37 % | 36 % | 17 % | 32 % | 14 % |
+
+  Per song, the synth alone:
+  - Some songs go wrong even with nothing else playing: Legacy (85 % to
+    "other"), Scrap Attack (59 %) and World of Madness (29 %).
+  - Some go right alone and are lost only in the mix: In The Cold is 79 %
+    synth alone and 30 % in the mix, where drums take 32 %.
+  - Sanctuary, Heaven & Hell, Hurt and Sons of Anarchy stay 95–100 % synth
+    alone.
+
+Reading: two problems.
+1. Every synth the model is taught is made by a program (procsynth and
+   Slakh's synth patches), while v6 added real recordings, with real rooms,
+   to "other". A big model learns "sounds recorded and roomy = other". This is
+   v5's "recorded = vocals" in a new place, and the classic reverb-heavy
+   anthem leads (Scrap Attack, World of Madness, Legacy) fall into it.
+2. In a dense mix the synth under the kick goes to drums (In The Cold),
+   more than in v4.
+
+The generator also makes no FX (risers, sweeps, impacts, noise), no
+screeches or raw leads, and no vocal-like formant leads. Slakh's "Synth
+Effects" tracks are left out today. So FX land in drums (BIOS), and an
+otamatone has nothing to match.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
