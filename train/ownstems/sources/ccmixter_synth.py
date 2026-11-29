@@ -13,8 +13,8 @@ query API (https://ccmixter.org/query-api, terms approved by the owner 2026-11-1
 second; ccm_pick_synth.py dropped remixes, covers and non-commercial or AI-tagged uploads, and kept a
 file only when its own label names a synth part or a synth FX; fetch_list.py downloaded each with its
 upload page as Referer and checked it against the SHA-1 ccMixter publishes. Files:
-sources/instruments-raw/ccmixter-synth/<family>/<upload>/<file> (on the desktop a junction to C:,
-D: being full), recorded in sources/instruments-raw/manifest.jsonl with source "ccmixter-synth".
+sources/instruments-raw/ccmixter-synth/<family>/<upload>/<file>, recorded in
+sources/instruments-raw/manifest.jsonl with source "ccmixter-synth".
 
 Stem: "synth" for both families (synth, fx). Group = the uploader, split the way ccmixter.py splits
 that uploader's a cappellas, so one musician stays on one side.
