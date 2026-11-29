@@ -908,6 +908,60 @@ in vocals is a leak.
     (`tools/probe_width.py`: the owner's vocal-free passages with the side
     turned down step by step).
 
+**v6 result (2026-11-29).** Ran 18:15 → 15:00 with no crash or restart
+(0.62 s a step); renders and measurements were done at 15:14. The best `pick`
+was at step 114,000. `leak_wide` fell below 1 % by step 6,000 and `leak_real`
+to 0.1 % by step 26,000; neither came back.
+
+- *Generated held-out songs* (mean SDR):
+
+  | Held-out set | v4 | v5 | v6 |
+  |---|---|---|---|
+  | v4's | 5.28 | 8.59 | 8.23 |
+  | v6's (wider, diffuse) | 3.98 | 6.08 | 7.91 |
+
+  On v1's set: vocals 8.07 (v5 8.20), synth 7.47 (7.81), other 4.70 (4.86).
+  So v6 gives up about 0.4 dB to v5 on v4's mixes and gains 1.8 dB on wide
+  ones.
+- *Music with no vocals* (`vocal_leak.txt`, the share in vocals over the
+  eight variants; v4 / v5 / v6):
+
+  | Music | v4 | v5 | v6 |
+  |---|---|---|---|
+  | generated hardstyle | 4–8 % | 2–7 % | 0–1 % |
+  | catalog mixes | 2–9 % | 11–13 % | 0–1 % |
+  | real instrumentals | 4–7 % | 8–10 % | 0–1 % |
+  | the owner's vocal-free passages, as is | 16 % | 64 % | 8 % |
+  | the same in mono | 5 % | 4 % | 15 % |
+
+  The mono row turns the other way: v6 puts more in vocals the narrower the
+  music. This is likely the 20 % of training vocals that stay dry and centred.
+- *The owner's 15 songs* (`lane_bands.txt`, `dips.txt`; app / v4 / v5 / v6):
+  - Level against the mix: vocals -12.7 / -12.2 / -7.7 / -11.8 dB, drums
+    -10.8 / -15.0 / -18.7 / -10.5 dB, synth v4 -7.0, v5 -10.0, v6 -11.4,
+    "other" v4 -26.7, v5 -21.1, v6 -15.5.
+  - Band shares: the vocals lane takes 23 % of 2–6 kHz (v4 22, v5 67), and
+    drums take 46 % of 6–10 kHz (v4 23, v5 7).
+  - In the vocal-free passages as is, synth holds 54 % of 0.3–16 kHz (v4 77,
+    v5 32) and drums 21 % (v4 7, v5 4).
+  - Bass: the sub is > 6 dB under the app in 4.0 % of frames (v4 0.7, v5
+    12.2). At the kick it ducks -0.6 dB (v4 -0.5, v5 -2.1, app -3.6). The
+    longest dip is still In The Cold 1:34.4 at 8.5 s (v5 9.1 s there); the
+    next longest is 4.6 s, in the same song.
+  - Vocals are > 6 dB under the app in 36 % of frames (v4 33, v5 26). In
+    those dips synth holds 37 % of 0.3–4 kHz (v4 78, v5 70).
+- *Probes* (`cues.txt`): drums, kicks and sub tones alone still go 99–100 %
+  to their lanes. Held-out ccMixter vocals alone go 59–62 % to vocals, 24–26 %
+  to "other" and 13–17 % to bass (v5: 57–69 %, 29–39 %, 0–11 %). Some of the
+  vocals' body lands in "other" and bass, so the vocals may sound thin.
+
+Reading: on every measurement, the leak that broke v5 is gone. The
+open questions are for the ear:
+- Is synth really back? The numbers are between v4 and v5.
+- Does "other", now far louder than before, carry synth it shouldn't?
+- Are the vocals thin?
+- Does the bass hold at In The Cold 1:34?
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
