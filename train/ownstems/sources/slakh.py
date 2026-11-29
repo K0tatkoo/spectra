@@ -10,12 +10,13 @@ published one. A copy made that way (the synth-lane runs left one on the
 desktop) can be adopted instead of downloaded again: `fetch --adopt <dir>`
 moves it in, refusing one without DOWNLOAD_DONE.
 
-Stems: drums → drums; the Bass class → bass; Synth Lead / Synth Pad, Synth
-Effects (since v7: the owner hears synth FX as synth, and v6 sent them to drums),
-and the GM programs that are synth patches filed under other families
-(SynthStrings 1/2, Synth Voice, SynthBrass 1/2, see prepare/relabel_slakh.py) →
-synth; Sound Effects (birds, applause, a telephone…) are left out; everything
-else → other. Slakh's own split: train → train, validation and test → valid.
+Stems: drums → drums; the Bass class → bass; Synth Lead / Synth Pad, GM's synth
+FX (programs 96-103, which Slakh files under "Sound effects"; since v7: the owner
+hears synth FX as synth, and v6 sent them to drums), and the GM programs that are
+synth patches filed under other families (SynthStrings 1/2, Synth Voice,
+SynthBrass 1/2, see prepare/relabel_slakh.py) → synth; the real sound effects
+(programs 120-127: birds, applause, a telephone…) are left out; everything else
+→ other. Slakh's own split: train → train, validation and test → valid.
 Group = the track.
 """
 
@@ -41,6 +42,7 @@ ORIGIN = "https://zenodo.org/api/records/4599666/files/slakh2100_flac_redux.tar.
 PUBLISHED_MD5 = "md5:f4b71b6c45ac9b506f59788456b3f0c4"  # of the whole archive, checked by fetch_slakh.py
 
 SYNTH_PROGRAMS = {50, 51, 54, 62, 63}
+SYNTH_FX_PROGRAMS = set(range(96, 104))  # FX 1-8: rain, soundtrack, crystal, atmosphere, brightness, goblins, echoes, sci-fi
 SPLITS = {"train": "train", "validation": "valid", "test": "valid"}
 
 
@@ -50,9 +52,9 @@ def stem_of(meta: dict) -> str | None:
         return "drums"
     if c == "bass":
         return "bass"
-    if c == "sound effects":
-        return None
-    if c in ("synth lead", "synth pad", "synth effects") or meta.get("program_num") in SYNTH_PROGRAMS:
+    if "effects" in c:  # Slakh files GM's synth FX (96-103) and sound effects (120-127) as one class
+        return "synth" if meta.get("program_num") in SYNTH_FX_PROGRAMS else None
+    if c in ("synth lead", "synth pad") or meta.get("program_num") in SYNTH_PROGRAMS:
         return "synth"
     return "other"
 
