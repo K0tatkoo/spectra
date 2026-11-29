@@ -1043,6 +1043,10 @@ aimed at synth:
   - The audio sits on D: under `sources/instruments-raw/ccmixter-synth`.
     D: is exFAT, so it can't be a link to C:.
   - Held-out uploaders stay out of training, as for every ccMixter source.
+  - Result: 1,578 uploads listed; 279 parts kept (251 synth, 28 FX) from about
+    160 uploads, 1.54 GB and 16.6 h. 269 are in training and 10 held out.
+  - At weight 3 they are ~34 % of catalog synth draws, with Slakh the rest
+    (14.5 % at weight 1).
 - *Slakh's synth FX:* `stem_of` now gives GM programs 96–103 (FX 1–8) to
   synth, but Slakh never rendered any of its 511 effects tracks
   (`audio_rendered: false`), so this adds nothing. Indexing a source again
@@ -1072,11 +1076,24 @@ aimed at synth:
   - `synth_alone`: the share of 0.2–8 kHz the model keeps in synth when the
     part plays alone.
 
-  `pick` = mean SDR - 0.05 × mean leak % + 0.3 × synth_real_sdr.
-- *Measured on the desktop before the run:* the mixer takes 0.43 s per 4 s
-  example on one process (v6 0.40), and the stems still sum to the mix
+  `pick` = mean SDR - 0.05 × mean leak % + 0.3 × synth_real_sdr. Only 10 parts
+  are held out, so it takes up to three windows from each.
+
+  v6 on this check: `synth_real_sdr` 6.2 dB, and `synth_alone` 54 %. Played
+  alone, a real synth it has never heard keeps only half its sound in synth:
+  the owner's complaint, now in numbers.
+- *Measured on the desktop before the run:* the mixer takes 0.43–0.48 s per
+  4 s example on one process (v6 0.40), and the stems still sum to the mix
   exactly. Starting from v6, the first steps' losses are 0.36–0.58, around
-  v6's last (0.54), so the weights load.
+  v6's last (0.54), so the weights load. Each validation takes ~8 s with both
+  checks.
+- *The schedule.* The Windows task "Spectra stems v7" (S4U, like v4's) runs
+  `D:\stems-clean\run-v7.cmd` (= `tools/desktop-run-v7.cmd`) at 23:00 on
+  2026-11-29. That is ~10.5 h of training, then the renders and
+  measurements: done around 10:00 on 2026-11-30. Outputs:
+  - `runs\v7`: `v4_set`, `v6_set`, `v7_set_v6`, `lane_bands`, `dips`,
+    `cues`, `vocal_leak`, `width`, `synth_where`, `probe_synth`;
+  - the compare page: `C:\stems-listen\listen-stems-v7-compare`.
 
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
