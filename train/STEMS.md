@@ -1026,6 +1026,58 @@ screeches or raw leads, and no vocal-like formant leads. Slakh's "Synth
 Effects" tracks are left out today. So FX land in drums (BIOS), and an
 otamatone has nothing to match.
 
+**v7 run (the owner's go 2026-11-29, starting from v6, scheduled for 23:00).**
+v7 starts from v6's weights (`--init runs\v6\best.pt`: weights only, a fresh
+optimiser and schedule), trains 60,000 steps (~10.5 h) at a peak LR of 2e-4
+with 500 warm-up steps, and keeps everything else of v6. The changes are all
+aimed at synth:
+- *Real synths in the synth lane: `ccmixter-synth`*
+  (`ownstems/sources/ccmixter_synth.py`):
+  - `ccm_list.py` listed ccMixter uploads tagged `sample` plus synthesizer,
+    pad, lead, arp, pluck, analog, fx, chiptune, synthwave, trance, edm,
+    dubstep, techno or electronic. Only CC BY and CC0, at one request a
+    second. On ccMixter the tag is "synthesizer"; "synth" finds nothing.
+  - `ccm_pick_synth.py` keeps a file only when its own label names a synth
+    part or a synth FX. It also keeps "keyboards" in uploads tagged
+    synthesizer.
+  - The audio sits on D: under `sources/instruments-raw/ccmixter-synth`.
+    D: is exFAT, so it can't be a link to C:.
+  - Held-out uploaders stay out of training, as for every ccMixter source.
+- *Slakh's synth FX:* `stem_of` now gives GM programs 96–103 (FX 1–8) to
+  synth, but Slakh never rendered any of its 511 effects tracks
+  (`audio_rendered: false`), so this adds nothing. Indexing a source again
+  now reuses known hashes, so re-indexing Slakh took a minute, not an hour.
+- *The generator* (`synthsplit/procsynth.py`): four new kinds.
+  - Anthem leads: a 5–9 voice saw stack in a 2–5.5 s hall, 40–90 % wet.
+  - Screeches: driven, combed, bent and wobbled.
+  - Formant leads: a saw or pulse through three vowel formants that move as a
+    wah, as a mouth opening on each beat, or as a slow turn, with glide and
+    vibrato. This is an otamatone or a talkbox.
+  - FX: noise risers and downlifters, some with a bending saw stack on top,
+    filter sweeps, impacts and zaps, high-passed at 90–200 Hz.
+
+  Hardstyle songs draw them at 14 / 10 / 5 / 9 %, other songs at 8 / 5 / 6 /
+  7 %. Hardstyle songs now stack 1, 2 or 3 parts at 40 / 40 / 20 % (before
+  55 / 35 / 10). Each new kind renders in 60–160 ms per 4 s part on the Mac,
+  with nothing below 100 Hz.
+- *Generated synths outside hardstyle* (`MixConfig.gen_synth` = 0.3): in 30 %
+  of non-hardstyle examples the synth stem is a generated part at its own
+  tempo, as catalog stems are. Before, procsynth was heard only over
+  hardstyle beats.
+- *The pick also looks at real synths* (`training.synth_set`,
+  `runs\v7\synth.pt`). The check uses 16 × 8 s held-out ccMixter synth or FX
+  parts, one per uploader first, each over the drums and bass of a generated
+  hardstyle song at -6 to +3 dB. Each validation logs:
+  - `synth_real_sdr`: the synth lane's SDR against the real part;
+  - `synth_alone`: the share of 0.2–8 kHz the model keeps in synth when the
+    part plays alone.
+
+  `pick` = mean SDR - 0.05 × mean leak % + 0.3 × synth_real_sdr.
+- *Measured on the desktop before the run:* the mixer takes 0.43 s per 4 s
+  example on one process (v6 0.40), and the stems still sum to the mix
+  exactly. Starting from v6, the first steps' losses are 0.36–0.58, around
+  v6's last (0.54), so the weights load.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

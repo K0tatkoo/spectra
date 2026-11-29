@@ -158,7 +158,7 @@ def synth_set(root, seconds: float, count: int, seed: int) -> dict:
     """Real synths in a mix, built once and kept like the held-out set (v7). v6 sent the owner's real
     anthem leads to "other" and lost synths under the kick (train/STEMS.md, "Where v6's synth goes"),
     and its held-out songs, all made up, could not see it. Each clip: a held-out ccMixter synth or
-    synth-FX part (uploaders no model trains on), one window per uploader first, over the drums and
+    synth-FX part (uploaders no model trains on), one window per uploader first (then more), over the drums and
     bass of a generated hardstyle song (no synth of its own, no vocals) at -6 to +3 dB against it.
     Returns {"mix": (K, 2, N), "synth": (K, 2, N)}, or {} with no such parts in the catalog."""
     from .audio import Library
@@ -182,7 +182,7 @@ def synth_set(root, seconds: float, count: int, seed: int) -> dict:
     mixer = Mixer(lib, cfg)
     s_i, d_i, b_i = STEMS.index("synth"), STEMS.index("drums"), STEMS.index("bass")
     mixes, synths = [], []
-    for c in order:
+    for c in order * 3:  # few uploaders are held out (10 parts in v7), so up to three windows from each
         if len(mixes) >= count:
             break
         try:
