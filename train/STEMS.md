@@ -1177,6 +1177,78 @@ ear:
 - Do the vocals dim into synth?
 - Is the bass at In The Cold still dimming?
 
+**v7 by ear (the owner, 2026-11-30).**
+- *Synth:* much better, still struggles a little everywhere.
+- *Bass and drums:* no downgrade heard.
+- *Drums leak a bit more than usual, nearly everywhere.*
+- *One Chance:* synth and vocals split each other, and drums leak.
+- *Vocals:* where they are picked up, fine; no downgrade, maybe an upgrade.
+- *"Other":* stays quiet.
+
+**Where v7's drums go (measured 2026-11-30, `tools/drum_where.py`,
+`runs\v7\drum_where.txt`).** The leak runs one way: drums out to synth, not
+other sounds into drums.
+- *Hats and cymbals.* Wherever the app's drums carry 6–16 kHz, the lanes
+  split that band:
+
+  | Lane | v4 | v6 | v7 |
+  |---|---|---|---|
+  | drums | 37 % | 60 % | 41 % |
+  | synth | 42 % | 16 % | 44 % |
+  | other | 0 % | 10 % | 2 % |
+  | vocals | 21 % | 14 % | 13 % |
+
+  On the hardstyle songs, v7's drums keep only 3–49 % of their own top end:
+  Sons of Anarchy 3 %, Heaven & Hell 6 %, Smash The Speakers 7 %. The rest is
+  in synth. This is v4's pattern back.
+- *Breakdowns and intros* (music, no drums in the app). v7's drum lane is the
+  cleanest yet:
+  - 0.42 % of the mix's power, 46 dB under it (v6 1.85 % / 40 dB, v4 0.71 % /
+    34 dB, the app 0.14 %);
+  - BIOS's FX leak into drums is down to 0.21 % (v6 1.10 %);
+  - Smash The Speakers was 76 % in v6 and is 1.8 % now.
+- *Pulse* (how a lane's onsets follow the app's drum hits). This is a
+  correlation where the app's drums play.
+
+  | Model | synth | vocals | drums |
+  |---|---|---|---|
+  | v4 | 0.38 | 0.28 | 0.71 |
+  | v6 | 0.21 | 0.19 | 0.68 |
+  | v7 | 0.27 | 0.27 | 0.64 |
+  | the app | 0.17 | 0.40 | 1 |
+
+  v7's synth lane pulses with the drums more than v6's or the app's. That is
+  the hats and kick tops the owner hears in it.
+- *Vocals vs synth* (half-second blocks where the app's vocals and synth play,
+  200 Hz–8 kHz). Three measures:
+  - "split": blocks where neither lane holds 75 %;
+  - flips a minute of the louder lane;
+  - the vocals' mean part.
+
+  | Model | split | flips/min | vocals' part |
+  |---|---|---|---|
+  | v4 | 16 % | 9.2 | 47 % |
+  | v6 | 16 % | 12.4 | 57 % |
+  | v7 | 19 % | 14.3 | 36 % |
+  | the app | 24 % | 11.9 | 50 % |
+
+  v7 hands the vocals' share to synth. One Chance: 60 % vocals, 16.4 flips a
+  minute (v6 85 % / 10.4, the app 71 % / 10.1). REWiND: 26.2 flips a minute
+  (v6 10.7). Oh Darling: 55 % of blocks split (v6 21 %).
+
+Reading: what v7 added to the synth lane taught it two wrong things.
+1. *Noise and bright hits are synth.* The new FX kind has:
+   - "impacts": a noise burst high-passed at 300–1,200 Hz that dies away in
+     0.08–0.5 s, which is a crash cymbal;
+   - "sweeps": band-passed noise lasting half to all of the example;
+   - "zaps" on the beat grid.
+
+   All three sit in the synth lane, so hats and cymbals followed them. Some
+   ccMixter "synth" parts may also carry percussion; their labels were
+   checked, not their sound.
+2. *Vowels are synth.* The formant leads (an otamatone or talkbox) are vowels
+   in the synth lane. Vocal chops and sung lines now lean to synth.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
