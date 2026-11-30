@@ -1095,6 +1095,88 @@ aimed at synth:
     `cues`, `vocal_leak`, `width`, `synth_where`, `probe_synth`;
   - the compare page: `C:\stems-listen\listen-stems-v7-compare`.
 
+**v7 result (2026-11-30).** Ran 23:00 → 09:27 with no crash (0.62 s a
+step); renders and measurements were done at 09:48. The best `pick` came at
+step 57,000. The real-synth check rose from v6's 6.2 dB / 54 % to
+6.5–7.1 dB with 60–69 % kept alone.
+- *Generated held-out songs* (mean SDR):
+
+  | Held-out set | v4 | v5 | v6 | v7 |
+  |---|---|---|---|---|
+  | v4's | 5.28 | 8.59 | 8.23 | 8.57 |
+  | v6's | 3.98 | 6.08 | 7.91 | 8.17 |
+  | v7's | | | 8.49 | 8.73 |
+
+- *Where the synth goes on the 24 songs* (`synth_where.txt`). Wherever the
+  app's synth plays, 200 Hz–8 kHz splits:
+
+  | Lane | app | v4 | v6 | v7 |
+  |---|---|---|---|---|
+  | synth | 40 % | 47 % | 21 % | 48 % |
+  | other | 6 % | 3 % | 14 % | 4 % |
+  | vocals | 29 % | 31 % | 31 % | 24 % |
+  | drums | 24 % | 17 % | 29 % | 20 % |
+
+  The synth sits 0.9 dB above the app's (v6 13 dB under) and > 6 dB under in
+  18 % of frames (v6 55 %). Synth and "other" trade the lead 7.3 times a
+  minute (v6 12).
+
+  Per song, v6 → v7, the share of frames > 6 dB under:
+
+  | Song | v6 | v7 |
+  |---|---|---|
+  | In The Cold | 47 % | 1 % |
+  | Fight For Something | 84 % | 4 % |
+  | BIOS | 84 % | 3 % |
+  | One Chance | 80 % | 39 % |
+  | Oh Darling | 42 % | 10 % |
+  | Scrap Attack (worst hardstyle) | 68 % | 34 % |
+
+  On Oh Darling, synth and "other" trade 6.3 times a minute (v6 17.1).
+  Miles Davis is unchanged at 83 %; the app's own synth there is 11 % of the
+  band.
+- *The app's synth lane fed to the models* (`probe_synth.txt`):
+
+  | Fed | v4 synth | v6 synth | v7 synth | v7 vocals |
+  |---|---|---|---|---|
+  | synth alone (mono) | 75 % | 61 % | 54 % | 34 % |
+  | synth + the app's drums | 64 % | 52 % | 52 % | 28 % |
+  | the whole mix | 53 % | 36 % | 65 % | 22 % |
+
+  In the whole mix it is the best yet. Alone and in mono, v7 hands more to
+  vocals: 86–93 % on One Chance, REWiND and Suit & Tie, songs whose app
+  synth lane holds vocal chops.
+- *Vocal-free passages* (`width.txt`, as is, v4 / v6 / v7):
+
+  | Lane | v4 | v6 | v7 |
+  |---|---|---|---|
+  | vocals | 16 % | 8 % | 2 % |
+  | synth | 77 % | 54 % | 92 % |
+  | drums | 7 % | 21 % | 5 % |
+
+  In mono, vocals take 13 % (v6 15 %).
+- *Vocal leak on music without vocals* (`vocal_leak.txt`): 0–1 % everywhere,
+  as v6.
+- *What may have got worse* (`lane_bands.txt`, `dips.txt`, the 15 hardstyle
+  songs):
+  - Drums sit at -13.2 dB against the mix (v6 -10.5, app -10.8) and hold 22 %
+    of 6–10 kHz (v6 46 %). Synth now takes 57–78 % of everything above 6 kHz.
+  - Bass dims > 6 dB under the app in 8.5 % of frames (v6 4.0, v4 0.7). It
+    ducks -1.3 dB at the kick (v6 -0.6). In The Cold 1:34 still dims, for
+    9.3 s.
+  - Where the vocals dip under the app's (38.8 % of frames, v6 36.2), 71 % of
+    their band is in synth (v6 37 %). The v4/v5 pattern of vocals dimming
+    into synth is partly back.
+  - "Other" is quiet again: -23.1 dB (v6 -15.5).
+  - Held-out ccMixter vocals alone: 60–68 % vocals, 24–26 % "other", 8–16 %
+    bass, as v6.
+
+Reading: the synth fix worked where it was aimed. The open questions for the
+ear:
+- Are the hats and cymbals now in synth? Drums lost the top end.
+- Do the vocals dim into synth?
+- Is the bass at In The Cold still dimming?
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
