@@ -7,6 +7,8 @@ is pre-rendered: every step hears songs nobody has heard before.
 
 from __future__ import annotations
 
+import math
+
 import os
 
 import numpy as np
@@ -159,8 +161,11 @@ def synth_set(root, seconds: float, count: int, seed: int) -> dict:
     anthem leads to "other" and lost synths under the kick (train/STEMS.md, "Where v6's synth goes"),
     and its held-out songs, all made up, could not see it. Each clip: a held-out ccMixter synth or
     synth-FX part (uploaders no model trains on), one window per uploader first (then more), over the drums and
-    bass of a generated hardstyle song (no synth of its own, no vocals) at -6 to +3 dB against it.
-    Returns {"mix": (K, 2, N), "synth": (K, 2, N)}, or {} with no such parts in the catalog."""
+    bass of a generated hardstyle song (no synth of its own, no vocals) at -6 to +3 dB against it; since
+    v8 every other clip has a held-out ccMixter producer's drum part in place of the made-up drums.
+    Returns {"mix": (K, 2, N), "synth": (K, 2, N), "drums": (K, 2, N)}, or {} with no such parts in the
+    catalog. "drums" (v8) is the beat's drum stem as it sits in the mix, for the hats check: v7 gave the
+    drums' hats and cymbals to synth (train/STEMS.md, "Where v7's drums go")."""
     from .audio import Library
 
     lib = Library(root)
@@ -181,7 +186,10 @@ def synth_set(root, seconds: float, count: int, seed: int) -> dict:
                     mix_diffuse=0.0)
     mixer = Mixer(lib, cfg)
     s_i, d_i, b_i = STEMS.index("synth"), STEMS.index("drums"), STEMS.index("bass")
-    mixes, synths = [], []
+    # ccMixter producers' own drum parts (held-out uploaders): produced, sampled kits like the owner's songs
+    # have, where E-GMD and Slakh are played kits. v6 and v7 tell apart only on these (2026-11-30).
+    drum_pool = [c for c in lib.catalog.select(stem="drums", split="valid", source="ccmixter-parts") if c.seconds >= seconds]
+    mixes, synths, drums = [], [], []
     for c in order * 3:  # few uploaders are held out (10 parts in v7), so up to three windows from each
         if len(mixes) >= count:
             break
@@ -193,39 +201,67 @@ def synth_set(root, seconds: float, count: int, seed: int) -> dict:
         if x.shape[1] < n or np.sqrt(np.mean(x ** 2)) < 1e-3:
             continue
         ex = mixer._song(rng)
-        beat = ex.stems[d_i].astype(np.float64) + ex.stems[b_i].astype(np.float64)
-        if not np.any(beat):
+        dr = ex.stems[d_i].astype(np.float64)
+        if len(mixes) % 2 and drum_pool:  # v8: every other clip over held-out produced drums, not made-up ones
+            got = mixer._clip_audio(drum_pool[int(rng.integers(len(drum_pool)))], rng, n)
+            if got is not None:
+                dr = got.astype(np.float64) / (np.sqrt(np.mean(got.astype(np.float64) ** 2)) + 1e-9) \
+                    * np.sqrt(np.mean(dr ** 2) + 1e-12)
+        beat = dr + ex.stems[b_i].astype(np.float64)
+        if not np.any(beat) or not np.any(dr):
             continue
         x = x / np.sqrt(np.mean(x ** 2)) * np.sqrt(np.mean(beat ** 2)) * 10 ** (rng.uniform(-6, 3) / 20)
         mix = x + beat
         g = 10 ** (-12 / 20) / (np.sqrt(np.mean(mix ** 2)) + 1e-9)
         mixes.append(mix * g)
         synths.append(x * g)
+        drums.append(dr * g)
     if not mixes:
         return {}
     return {"mix": torch.from_numpy(np.stack(mixes).astype(np.float32)),
-            "synth": torch.from_numpy(np.stack(synths).astype(np.float32))}
+            "synth": torch.from_numpy(np.stack(synths).astype(np.float32)),
+            "drums": torch.from_numpy(np.stack(drums).astype(np.float32))}
+
+
+def _top(x: torch.Tensor, lo: float = 6000.0, hi: float = 16000.0) -> torch.Tensor:
+    """The STFT of (..., N) in lo..hi Hz (hats, cymbals, a snare's crack)."""
+    w = torch.hann_window(2048, device=x.device)
+    z = torch.stft(x.reshape(-1, x.shape[-1]), 2048, 512, window=w, return_complex=True)
+    f = torch.fft.rfftfreq(2048, 1 / RATE).to(x.device)
+    return z[:, (f >= lo) & (f < hi)]
 
 
 @torch.no_grad()
 def synth_scores(net, data: dict, batch: int = 4) -> dict:
     """On synth_set: the synth lane's SDR against the real part (floored, as validate's), and the share
-    (%) of the part's band (0.2-8 kHz) the model leaves in the synth lane when it plays alone."""
+    (%) of the part's band (0.2-8 kHz) the model leaves in the synth lane when it plays alone. With the
+    beat's drums in the set (v8): "drums_top_sdr", the drum lane's SDR in 6-16 kHz over the whole set,
+    and "hats_in_synth", how much of the drums' 6-16 kHz energy the synth lane wrongly holds (%)."""
     net.eval()
     dev = next(net.parameters()).device
-    s = STEMS.index("synth")
+    s, d = STEMS.index("synth"), STEMS.index("drums")
     sdr, alone = [], torch.zeros(len(STEMS), dtype=torch.float64)
+    top_ref = top_err = hat_leak = 0.0
     for i in range(0, len(data["mix"]), batch):
         mix, ref = data["mix"][i:i + batch], data["synth"][i:i + batch]
         est = net(mix.to(dev)).float().cpu()
         sdr.append(floored_sdr(est[:, s:s + 1], ref.unsqueeze(1), mix)[:, 0])
+        if "drums" in data:
+            dr = _top(data["drums"][i:i + batch])
+            top_ref += float(dr.abs().square().sum())
+            top_err += float((_top(est[:, d]) - dr).abs().square().sum())
+            hat_leak += float((_top(est[:, s]) - _top(ref)).abs().square().sum())
         est = net(ref.to(dev)).float()
         spec = torch.fft.rfft(est, dim=-1).abs().square()
         f = torch.fft.rfftfreq(est.shape[-1], 1 / RATE).to(dev)
         alone += spec[..., (f >= 200) & (f < 8000)].sum((0, 2, 3)).double().cpu()
     net.train()
-    return {"synth_real_sdr": round(float(torch.cat(sdr).mean()), 2),
-            "synth_alone": round(float(alone[s] / alone.sum() * 100), 1)}
+    out = {"synth_real_sdr": round(float(torch.cat(sdr).mean()), 2),
+           "synth_alone": round(float(alone[s] / alone.sum() * 100), 1)}
+    if top_ref > 0:
+        out["drums_top_sdr"] = round(10 * math.log10(top_ref / max(top_err, 1e-12)), 2)
+        out["hats_in_synth"] = round(hat_leak / top_ref * 100, 1)
+    return out
 
 
 def _mag(x: torch.Tensor, n_fft: int, hop: int) -> torch.Tensor:

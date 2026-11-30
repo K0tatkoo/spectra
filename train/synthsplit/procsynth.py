@@ -26,6 +26,12 @@ effects synths are seldom heard without.
   talkbox) and FX (noise risers and downlifters, filter sweeps, impacts,
   zaps). v6 sent real anthem leads to "other" and synth FX to drums, and had
   never heard an otamatone.
+- v8 (train/STEMS.md, "v8"): v7 learned "noise and bright hits are synth" and
+  gave the drums' hats and cymbals to synth, and "vowels are synth" and leaned
+  sung lines to synth. So the FX are rarer and lose the impact (a noise burst
+  that dies away: a crash cymbal), sweeps last 1-4 bars instead of half the
+  clip, zaps skip most grid steps instead of hitting every one, and formant
+  leads are rarer.
 
 Only leads and pads, as the splitter's target defines synth: nothing below
 G2, so synth bass never comes up. Everything is drawn from the `rng` given, so
@@ -49,7 +55,7 @@ SCALES = {
 }
 LOWEST = 43  # G2: below this a synth is bass, which the target leaves out
 KINDS = ("lead", "pad", "arp", "stab", "supersaw", "anthem", "screech", "formant", "fx")
-KIND_P = (0.22, 0.16, 0.15, 0.09, 0.12, 0.08, 0.05, 0.06, 0.07)
+KIND_P = (0.24, 0.18, 0.15, 0.09, 0.14, 0.08, 0.05, 0.03, 0.04)  # v7: (0.22, 0.16, 0.15, 0.09, 0.12, 0.08, 0.05, 0.06, 0.07)
 COUNT_P = (0.55, 0.35, 0.1)  # how many parts play at once: 1, 2 or 3
 
 
@@ -746,11 +752,12 @@ def _noise_band(rng, n: int, cutoff: np.ndarray, kind: str, q: float) -> np.ndar
 
 
 def render_fx(rng, mu: Music, total: int) -> tuple[np.ndarray, str]:
-    """Synth FX over the song: noise risers and downlifters, filter sweeps, impacts, zaps."""
+    """Synth FX over the song: noise risers and downlifters, filter sweeps, zaps (v8: no impacts)."""
     out = np.zeros((2, total))
     t_end = total / SR
-    names = [str(k) for k in rng.choice(["riser", "downlifter", "sweep", "impact", "zap"], size=int(rng.integers(1, 3)),
-                                        p=[0.3, 0.2, 0.2, 0.15, 0.15])]
+    # v8: no impacts (a noise burst dying away is a crash cymbal, and v7 gave the drums' cymbals to synth)
+    names = [str(k) for k in rng.choice(["riser", "downlifter", "sweep", "zap"], size=int(rng.integers(1, 3)),
+                                        p=[0.4, 0.25, 0.2, 0.15])]
     for name in names:
         if name in ("riser", "downlifter"):
             span = float(rng.choice([1, 2, 2, 4, 8])) * mu.bar
@@ -769,21 +776,12 @@ def render_fx(rng, mu: Music, total: int) -> tuple[np.ndarray, str]:
                 ev = ev + rng.uniform(0.3, 1.0) * np.stack([tone, np.roll(tone, int(rng.integers(50, 400)))])
             ev = ev * (u ** rng.uniform(1.0, 3.0))
         elif name == "sweep":
-            n = int(rng.uniform(0.5, 1.0) * total)
-            start = rng.uniform(0, t_end - n / SR)
+            n = min(total, int(float(rng.choice([1, 2, 4])) * mu.bar * SR))  # v8: a few bars, not half the clip
+            start = rng.uniform(0, max(0.0, t_end - n / SR))
             tt = np.arange(n) / SR
             lfo = 0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.05, 0.5) * tt + rng.uniform(0, 6.3))
             ev = _noise_band(rng, n, 300 * (8000 / 300) ** lfo, "bp", rng.uniform(1.0, 4.0))
             ev = ev * np.minimum(1.0, np.minimum(tt, tt[::-1]) / 0.3)
-        elif name == "impact":
-            n = int(rng.uniform(1.0, 2.5) * SR)
-            start = rng.uniform(0, max(0.0, t_end - 0.5))
-            tt = np.arange(n) / SR
-            burst = rng.standard_normal((2, n)) * np.exp(-tt / rng.uniform(0.08, 0.5))
-            burst = signal.sosfilt(signal.butter(2, rng.uniform(300, 1200), "hp", fs=SR, output="sos"), burst, axis=-1)
-            f = 110 + (rng.uniform(250, 500) - 110) * np.exp(-tt / rng.uniform(0.03, 0.15))
-            boom = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-tt / rng.uniform(0.2, 0.8))
-            ev = rng.uniform(0.3, 1.0) * burst + np.stack([boom, boom])
         else:  # zap: fast pitch drops on a grid
             step = mu.beat * float(rng.choice([0.5, 1.0, 2.0]))
             ln = int(rng.uniform(0.05, 0.3) * SR)
@@ -795,8 +793,9 @@ def render_fx(rng, mu: Music, total: int) -> tuple[np.ndarray, str]:
             ev = np.zeros((2, n))
             on = mu.sections(rng)
             pan = rng.uniform(-0.6, 0.6)
+            hit = rng.uniform(0.15, 0.4)  # v8: a few steps of the grid, not every one (v7's pulsed with the beat)
             for s in np.arange(rng.uniform(0, step), t_end, step):
-                if on[min(int(s / mu.bar), mu.bars - 1)] and int(s * SR) + ln < n:
+                if on[min(int(s / mu.bar), mu.bars - 1)] and rng.random() < hit and int(s * SR) + ln < n:
                     a = int(s * SR)
                     ev[0, a:a + ln] += z * (1 - pan) / 2
                     ev[1, a:a + ln] += z * (1 + pan) / 2

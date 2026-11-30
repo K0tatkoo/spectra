@@ -44,6 +44,12 @@ One example = five stereo stems of `seconds` each, and their sum, the mix:
   the mix and applied to every stem alike, so the stems still sum to the mix
   exactly. Nothing non-linear touches the mix itself.
 
+- Vocal chops are vocals (v8). A share of catalog vocals is cut into chops, as
+  EDM and hardstyle drops use them: short slices of the take, pitched by speed,
+  gated, placed on the beat grid in a repeating pattern. v7's formant leads
+  taught "vowels are synth", and the owner heard One Chance's vocals and synth
+  split each other (train/STEMS.md, "v7 by ear").
+
 The ground truth is always the stems as they sit in the mix, after their own
 processing: what a listener would call "the vocals" of that song.
 """
@@ -52,6 +58,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 import numpy as np
 from scipy import ndimage, signal
@@ -130,6 +137,8 @@ class MixConfig:
     # over hardstyle beats; and how many synth parts a generated hardstyle song stacks (1, 2, 3).
     gen_synth: float = 0.3
     song_synth_count_p: tuple[float, float, float] = (0.4, 0.4, 0.2)
+    # v8: the chance a catalog vocal is cut into chops (vocal_chops), in made-up songs and catalog mixes alike.
+    vocal_chops: float = 0.2
 
 
 def _db(x: float) -> float:
@@ -303,6 +312,58 @@ def vocal_chain(x: np.ndarray, rng) -> np.ndarray:
     return x
 
 
+def vocal_chops(x: np.ndarray, rng, bpm: float | None = None) -> np.ndarray:
+    """A vocal cut into chops (v8): 2-5 short slices of the take, each pitched by speed (0 to +-12
+    semitones), gated with short fades and placed on a 16th, 8th or quarter grid in a one- or two-bar
+    pattern that repeats, now and then stuttered. Same length and RMS as `x`; `x` itself when it holds
+    too little voice to cut."""
+    n = x.shape[-1]
+    beat = 60.0 / (bpm or float(rng.uniform(100, 160)))
+    step = int(beat * float(rng.choice([0.25, 0.5, 0.5, 1.0])) * RATE)
+    # (a running mean of squares can dip a hair under zero in floating point: clip before the root)
+    env = np.sqrt(np.maximum(ndimage.uniform_filter1d(x.mean(0).astype(np.float64) ** 2, int(0.02 * RATE)), 0.0))
+    voiced = np.flatnonzero(env > env.max() * 0.1)
+    if len(voiced) < RATE // 10 or step < 256:
+        return x
+    slices = []
+    for _ in range(int(rng.integers(2, 6))):
+        ln = int(step * float(rng.choice([0.5, 1.0, 1.0, 2.0])) * rng.uniform(0.6, 1.0))
+        ratio = 2.0 ** (float(rng.choice([0, 0, 3, 5, 7, 12, 12, -5, -12])) / 12)
+        src = int(ln * ratio)
+        a = min(int(rng.choice(voiced)), max(0, n - src))
+        seg = x[:, a:a + src].astype(np.float64)
+        if seg.shape[1] < 64:
+            continue
+        fr = Fraction(1 / ratio).limit_denominator(24)
+        seg = signal.resample_poly(seg, fr.numerator, fr.denominator, axis=-1)[:, :ln]
+        ln = seg.shape[1]
+        g = np.ones(ln)
+        fi, fo = min(ln // 4, int(rng.uniform(0.002, 0.01) * RATE)), min(ln // 2, int(rng.uniform(0.01, 0.05) * RATE))
+        g[:fi] = np.linspace(0, 1, fi)
+        g[ln - fo:] = np.linspace(1, 0, fo)
+        slices.append(seg * g)
+    if not slices:
+        return x
+    per_bar = max(1, int(round(4 * beat * RATE / step)))
+    pattern = [int(rng.integers(len(slices))) if rng.random() < rng.uniform(0.35, 0.8) else -1
+               for _ in range(per_bar * int(rng.choice([1, 2])))]
+    out = np.zeros((2, n))
+    for i, pos in enumerate(range(int(rng.integers(0, step)), n, step)):
+        j = pattern[i % len(pattern)]
+        if j < 0:
+            continue
+        seg = slices[j]
+        if rng.random() < 0.1:  # a stutter: the slice's start twice in the slot
+            half = seg[:, :max(1, step // 2)]
+            seg = np.concatenate([half, half], axis=1)
+        b = min(n, pos + seg.shape[1])
+        out[:, pos:b] += seg[:, :b - pos]
+    r = np.sqrt(np.mean(out ** 2))
+    if r < 1e-6:
+        return x
+    return (out / r * np.sqrt(np.mean(x.astype(np.float64) ** 2))).astype(x.dtype)
+
+
 def master_gain(mix: np.ndarray, rng, target_db: float | None = None, ceiling_db: float = -0.3) -> np.ndarray:
     """A mastering chain's gain curve (n,), worked out on the mix: compressor, makeup gain
     up to `target_db` (RMS, dBFS), then a look-ahead limiter at `ceiling_db`.
@@ -465,18 +526,22 @@ class Mixer:
                 info["made"].append(stem)
                 stems[i] = self._colour(x, stem, rng, cfg.song_gain_db[stem], catalog=False)
             elif rng.random() < cfg.song_catalog.get(stem, 0.0):
-                x = self._catalog_audio(stem, rng, n, used, info)
+                x = self._catalog_audio(stem, rng, n, used, info, bpm=song.get("bpm"))
                 if x is not None:
                     stems[i] = self._colour(x, stem, rng, cfg.song_gain_db[stem])
         return self._finish(stems, info, rng, 1.0, cfg.song_loudness_db)
 
-    def _catalog_audio(self, stem: str, rng, n: int, used: set[str], info: dict) -> np.ndarray | None:
+    def _catalog_audio(self, stem: str, rng, n: int, used: set[str], info: dict,
+                       bpm: float | None = None) -> np.ndarray | None:
         clip = self._pick(stem, rng, used)
         if clip is None:
             return None
         x = self._clip_audio(clip, rng, n)
         if x is None:
             return None
+        if stem == "vocals" and rng.random() < self.cfg.vocal_chops:  # v8: chops are vocals too
+            x = vocal_chops(x, rng, bpm)
+            info["chops"] = True
         used.add(f"{clip.source}:{clip.group}")
         info["clips"].setdefault(stem, []).append(f"{clip.artifact}{'#' + clip.member if clip.member else ''}")
         return x

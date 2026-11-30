@@ -129,6 +129,9 @@ def main():
                          "see training.synth_set")
     ap.add_argument("--synth-weight", type=float, default=0.3,
                     help="dB of pick per dB of the synth lane's SDR on the real synth check")
+    ap.add_argument("--hat-weight", type=float, default=0.0,
+                    help="dB of pick per dB of the drum lane's 6-16 kHz SDR on the synth check (v8: v7 gave the "
+                         "drums' hats to synth); 0 = not in the pick")
     ap.add_argument("--init", type=Path,
                     help="start a new run from these weights (a best.pt or checkpoint.pt), with a fresh optimiser "
                          "and schedule: v7 on starts from v6 (the owner's rule, 2026-11-29)")
@@ -267,7 +270,8 @@ def main():
         if synth:  # and (v7) the synth lane on real synths over a beat
             row["valid"].update(synth_scores(ema, synth))
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
-                                         + args.synth_weight * row["valid"]["synth_real_sdr"], 3)
+                                         + args.synth_weight * row["valid"]["synth_real_sdr"]
+                                         + args.hat_weight * row["valid"].get("drums_top_sdr", 0.0), 3)
         row["valid_seconds"] = round(time.time() - t0)
         log(row)
         score = row["valid"].get("pick", row["valid"]["mean_sdr"])

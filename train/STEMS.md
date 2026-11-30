@@ -1249,6 +1249,88 @@ Reading: what v7 added to the synth lane taught it two wrong things.
 2. *Vowels are synth.* The formant leads (an otamatone or talkbox) are vowels
    in the synth lane. Vocal chops and sung lines now lean to synth.
 
+**v6/v7 blends (2026-11-30, `tools/blend.py`, `runs\blend`).** v7 was
+trained from v6, so a weighted average of the two models' weights is itself a
+working model somewhere between them, with no training. The owner asked to try
+blends before v8 ("v7 kinda fixed synth but also worsened everything else a
+bit"). Three blends (v6 share 70 %, 50 % and 30 %) rendered the 24 songs and
+were measured beside v6 and v7 (`tools/desktop-run-blends.cmd`):
+
+| | v6 | b70 | b50 | b30 | v7 | the app |
+|---|---|---|---|---|---|---|
+| synth, where the app's synth plays | 21 % | 28 % | 34 % | 40 % | 48 % | 40 % |
+| synth > 6 dB under the app's | 55 % | 44 % | 36 % | 28 % | 18 % | |
+| hats kept in drums | 60 % | 57 % | 53 % | 49 % | 41 % | |
+| hats in synth | 16 % | 24 % | 29 % | 35 % | 44 % | |
+| drum lane in breakdowns (% of mix) | 1.85 | 1.62 | 1.44 | 1.20 | 0.42 | 0.14 |
+| vocals' part of vocals + synth | 57 % | 51 % | 47 % | 42 % | 36 % | 50 % |
+| bass > 6 dB under the app's | 4.0 % | 4.9 % | 5.6 % | 6.8 % | 8.5 % | |
+
+Every measure moves in a straight line from v6 to v7, a little better than
+straight for hats and bass. No blend keeps v7's synth and v6's rest: the
+synth gain and the damage are the same step in weight space. b30 is the
+middle ground worth hearing (synth at the app's level, about half of v7's
+hats and vocal losses). Its page: `C:\stems-listen\listen-stems-b30-compare`.
+So v8 starts from v6 again, with v7's data minus what taught it wrong.
+
+**What else v7's synth parts held (2026-11-30, `tools/audit_parts.py`,
+`runs\blend\audit_v6.txt`).** v6 had never trained on the 279 ccMixter synth
+parts. Fed each one alone (3 × 8 s), v6 found:
+- *Drum loops and hat bleed.* Apoxode's "synth loop a" and "synth loop c"
+  went 99–100 % to drums, a "gate key fx" 78 %, Coruscate's "synth top range"
+  92 %. Some keys parts had their 6–16 kHz 72–96 % in drums.
+- *Vocal-like parts:* 5 parts went ≥ 50 % to vocals ("reverse lead synth"
+  99 %).
+- *Bass lines.* Measured on the files themselves, 16 parts hold ≥ 40 % of
+  their energy below G2 (98 Hz), for example "synthbass" and "Wobbly Bass".
+  The synth lane leaves everything under G2 to bass by its own definition.
+  v7's bass dipped twice as often as v6's.
+
+43 parts (2.1 h of 16.6) are now in `ccmixter_synth.EXCLUDE_FILES` with the
+reason for each; 236 parts remain (14.5 h), 10 of them held out.
+
+**v8 run (the owner's go 2026-11-30: blends first, then v8; scheduled for
+23:00).** v8 starts from v6's weights, with the same steps, schedule and source
+weights as v7. It keeps v7's synth recipe, minus what taught it the wrong
+things:
+- *Synth parts:* the 43 above are out.
+- *FX* (`procsynth.render_fx`):
+  - impacts are gone (a noise burst dying away is a crash cymbal);
+  - sweeps last 1, 2 or 4 bars, not half to all of the example;
+  - zaps sound on 15–40 % of the grid steps, not on every one.
+- *Rarer kinds.*
+  - Hardstyle songs: FX 9 → 5 % and formant leads 5 → 2 %.
+  - Other songs: FX 7 → 4 % and formant leads 6 → 3 %.
+  - The share goes to leads, supersaws, pads and anthem leads.
+- *Vocal chops are vocals* (`mixer.vocal_chops`, 20 % of catalog vocals,
+  about 18 % of examples with vocals). The chops are:
+  - 2–5 slices of the take, pitched by speed (0 to ±12 semitones);
+  - gated, on a 16th, 8th or quarter grid, in a one- or two-bar pattern;
+  - now and then stuttered;
+  - at the song's tempo in made-up hardstyle songs.
+
+  Then the usual vocal chain.
+- *The synth check also logs the drums* (`synth_set` keeps the beat's drum
+  stem; every other clip has a held-out ccMixter producer's drum part in place
+  of made-up drums). It logs two numbers:
+  - `drums_top_sdr`: the drum lane's SDR in 6–16 kHz;
+  - `hats_in_synth`: the drums' 6–16 kHz the synth lane wrongly holds.
+
+  These stay out of the pick (`--hat-weight 0`). On this check v6 and v7 score
+  alike (12.5 vs 13.2 dB, 6.2 vs 4.8 %), so the hats loss shows only in the
+  owner's mixes. The real check is `drum_where` on the 24 songs after the run.
+- *The schedule:* the Windows task "Spectra stems v8" (S4U) runs
+  `D:\stems-clean\run-v8.cmd` (= `tools/desktop-run-v8.cmd`) at 23:00 on
+  2026-11-30, done around 10:00 on 2026-12-01. It writes:
+  - `runs\v8`: `drum_where`, `synth_where`, `lane_bands`, `dips`, `v6_set`,
+    `v7_set`, `v8_set_v6`, `v8_set_v7`, `vocal_leak`, `width`,
+    `probe_synth`, `cues`;
+  - the compare page: `C:\stems-listen\listen-stems-v8-compare`.
+- *Measured before the run:*
+  - the mixer takes 0.44 s per example, sums exactly and stays finite;
+  - a 40-step run from v6 trained, validated and logged the new numbers;
+  - catalog synth draws are Slakh 70 % and ccMixter 30 % (v7 66 / 34).
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
