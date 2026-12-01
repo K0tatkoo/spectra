@@ -1394,6 +1394,39 @@ Reading:
   - the made-up hats themselves, which are metallic drum-machine hats where
     hardstyle uses sampled noise hats.
 
+**v8 by ear (the owner, 2026-12-01).**
+- *Vocals:* dim a bit more often, though not badly.
+- *Synth:* dims more, and sounds a bit more tin-can.
+- *Bass:* fine, no difference.
+- *Drums:* fine on most songs, with a little background leaking in.
+- *"Other" (instruments) stays quiet.*
+  - Fight For Something's piano at the start goes to synth, and the real
+    synth dims. Once the vocals come in, the piano goes to "other", then back
+    to synth.
+  - Open Water's opening instruments go a little to synth.
+- *One Chance:* "other" takes vocals and synth. After the drop, vocals,
+  "other" and synth go silent and the whole song leaks into drums.
+- *REWiND:* not as bad, but it still dims at random.
+
+**What the numbers say about it (2026-12-01, per 5 s, 250 Hz–8 kHz).**
+- *Fight For Something's piano intro* (0:00–0:10). The app splits it 53–66 %
+  synth and 34–47 % "other"; v6 gave "other" 36–77 %. v7 and v8 give synth
+  80–96 % and "other" 0 %.
+- *The tin-can synth:* the synth lane holds 23 % of 120–500 Hz (v7 28 %,
+  v6 13 %). v8's synth has less body than v7's.
+- *Where the piano comes from.* 89 of the 236 ccMixter synth parts (7.8 h of
+  14.5) are labelled only "keyboards" or "keys". `ccm_pick_synth.py` took them
+  because their uploads are tagged synthesizer. A "keyboards" part may as well
+  be a piano, an electric piano or an organ. These teach "keys are synth".
+- *One Chance's drops* (1:00–1:45, 3:00–3:25, above 250 Hz):
+  - the app gives drums 62–75 %;
+  - v8 gives drums 60–90 % and synth about 0 %.
+
+  The drop's lead is a growl, a mid-range bass synth. No training data or
+  generated kind is like it: the generator has no growls, and the ccMixter
+  "Wobbly Bass" parts are excluded as bass lines. So its body falls to drums
+  and its sub to bass, in the app as well.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
