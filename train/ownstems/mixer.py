@@ -44,6 +44,9 @@ One example = five stereo stems of `seconds` each, and their sum, the mix:
   the mix and applied to every stem alike, so the stems still sum to the mix
   exactly. Nothing non-linear touches the mix itself.
 
+- A drop's growl is synth above ~120 Hz and bass below (v9): a share of
+  examples is a generated growl or wobble bass with no catalog bass, its sub
+  moved to the bass label as a drum's is (train/STEMS.md, "v9").
 - Vocal chops are vocals (v8). A share of catalog vocals is cut into chops, as
   EDM and hardstyle drops use them: short slices of the take, pitched by speed,
   gated, placed on the beat grid in a repeating pattern. v7's formant leads
@@ -136,9 +139,17 @@ class MixConfig:
     # procsynth kind, any tempo) rather than a catalog clip, so generated synths are not heard only
     # over hardstyle beats; and how many synth parts a generated hardstyle song stacks (1, 2, 3).
     gen_synth: float = 0.3
-    song_synth_count_p: tuple[float, float, float] = (0.4, 0.4, 0.2)
+    # (v7-v8: (0.4, 0.4, 0.2); v9 goes back to v6's odds, one of the suspects for the owner's hats in synth)
+    song_synth_count_p: tuple[float, float, float] = (0.55, 0.35, 0.1)
     # v8: the chance a catalog vocal is cut into chops (vocal_chops), in made-up songs and catalog mixes alike.
     vocal_chops: float = 0.2
+    # v9 (train/STEMS.md, "v9"): the share of catalog examples that are a drop: a generated growl or wobble
+    # bass (procsynth.render_growl) whose sub below `growl_split_hz` is the bass label and whose body is synth,
+    # with no catalog bass, over made-up drums at its tempo half the time. v8 sent One Chance's drop to drums.
+    gen_growl: float = 0.08
+    growl_split_hz: float = 120.0
+    # v9: made-up hardstyle kits get sampled noise hats and shakers too (hardstyle.render_drums).
+    sampled_hats: bool = True
 
 
 def _db(x: float) -> float:
@@ -460,7 +471,8 @@ class Mixer:
 
         mu = hardstyle.music(rng, n / RATE + 0.5)
         bass = np.zeros((2, n))
-        drums, kenv, drum_info = hardstyle.render_drums(rng, mu, n, bass_out=bass, kick_styles=self.cfg.kick_styles)
+        drums, kenv, drum_info = hardstyle.render_drums(rng, mu, n, bass_out=bass, kick_styles=self.cfg.kick_styles,
+                                                        sampled_hats=self.cfg.sampled_hats)
         song = {"bpm": round(mu.bpm, 1), "key": f"{mu.root} {mu.scale_name}", **drum_info}
         if rng.random() < self.cfg.sub_bass:  # a steady sub line under (or between) the kicks
             sub, song["sub_bass"] = hardstyle.sub_bass(rng, mu, n, kenv)
@@ -474,6 +486,23 @@ class Mixer:
             parts["synth"] = synth[:, :n]
             song["synths"] = syn_info.get("parts", [])
         return parts, song
+
+    def _growl(self, rng, n: int) -> dict:
+        """A drop (v9): a growl or wobble bass, ducked by the kick; half the time over made-up drums at its
+        tempo (the kit's bass part is dropped: the growl's sub is the bass)."""
+        from synthsplit import hardstyle, procsynth
+
+        mu = procsynth.Music(rng, n / RATE + 0.5, bpm=float(rng.choice([rng.uniform(124, 130), rng.uniform(138, 152),
+                                                                        rng.uniform(170, 176)], p=[0.35, 0.45, 0.2])))
+        x, desc = procsynth.render_growl(rng, mu, n)
+        out = {"synth": x[:, :n].astype(np.float64), "drums": None, "desc": desc}
+        if rng.random() < 0.5:
+            drums, kenv, _ = hardstyle.render_drums(rng, mu, n, bass_out=np.zeros((2, n)), kick_styles=True,
+                                                    sampled_hats=self.cfg.sampled_hats)
+            out["drums"] = drums.astype(np.float64)
+            if rng.random() < 0.8:
+                out["synth"] = hardstyle.sidechain(out["synth"], kenv, rng.uniform(0.3, 0.9)).astype(np.float64)
+        return out
 
     def example(self, rng: np.random.Generator) -> Example:
         """A made-up song with at least one stem playing (a silent one teaches nothing)."""
@@ -491,7 +520,25 @@ class Mixer:
         stems = np.zeros((len(STEMS), 2, n), dtype=np.float64)
         info: dict = {"clips": {}, "generated": False, "made": []}
         used: set[str] = set()
+        growl = self._growl(rng, n) if self.generators and rng.random() < cfg.gen_growl else None
+        if growl is not None:
+            info["growl"] = growl["desc"]
         for i, stem in enumerate(STEMS):
+            if growl is not None and stem in ("synth", "bass", "drums"):
+                if stem == "synth":
+                    if rms_db(growl["synth"]) <= cfg.min_rms_db:  # a silent drop: an ordinary example after all
+                        growl = None
+                        info.pop("growl")
+                    else:
+                        stems[i] = self._colour(growl["synth"], stem, rng, cfg.song_gain_db[stem], catalog=False)
+                        info["made"].append(stem)
+                        continue
+                if stem == "bass":
+                    continue  # the growl's sub is the bass
+                if stem == "drums" and growl["drums"] is not None:
+                    stems[i] = self._colour(growl["drums"], stem, rng, cfg.song_gain_db[stem], catalog=False)
+                    info["made"].append(stem)
+                    continue
             if rng.random() < cfg.absent[stem]:
                 continue
             layers = []
@@ -586,6 +633,11 @@ class Mixer:
             stems[d] -= sub
             stems[b] += sub
         cfg = self.cfg
+        if info.get("growl") and np.any(stems[STEMS.index("synth")]):  # v9: a growl's sub is the bass lane's
+            s_i = STEMS.index("synth")
+            low, rest = split_low(stems[s_i], cfg.growl_split_hz)
+            stems[s_i] = rest
+            stems[b] += low
         if rng.random() < cfg.mix_diffuse and np.any(stems):  # one widener on the whole mix: every stem alike
             irs, hz = diffuser_irs(rng), rng.uniform(120, 400)
             stems = np.stack([diffuse(s, irs, hz) if np.any(s) else s for s in stems])

@@ -96,6 +96,18 @@ def fetch(root: Path, args) -> None:
     print(f"{NAME}: fetched by train/prepare/instruments (ccm_list.py, ccm_pick_synth.py, fetch_list.py)")
 
 
+# v9 (train/STEMS.md, "v9"): a part whose own label names only keys ("keyboards", "keys", "keyboards 2", "keys
+# drive"...) and no synth word is out. ccm_pick_synth.py took them for v7 because their uploads are tagged
+# synthesizer, but a "keyboards" part may be a piano, an electric piano or an organ: v7 and v8 learnt "keys
+# are synth" and sent the owner's piano intros to synth (89 of 236 parts, 7.8 h of 14.5).
+KEYS_ONLY = re.compile(r"\bkey", re.I)
+SYNTH_WORD = re.compile(r"synth|lead|\bpads?\b|\barp|pluck|saw|moog|juno|analog|acid|303|stab|chip|8.?bit|square|wobble", re.I)
+
+
+def keys_only(label: str) -> bool:
+    return bool(KEYS_ONLY.search(label or "")) and not SYNTH_WORD.search(label or "")
+
+
 def uploader(page: str) -> str:
     m = re.search(r"ccmixter\.org/files/([^/]+)/", page or "")
     return m.group(1) if m else "unknown"
@@ -118,7 +130,7 @@ def index(root: Path, ledger: Ledger, workers: int = 8):
         lic_url = m.group(1) if m else ""
         lid, _ = normalize(lic_url) if lic_url else (None, "no licence URL recorded")
         p = raw / r["file"]
-        if f"{r['upload_id']}/{p.name}" in EXCLUDE_FILES:
+        if f"{r['upload_id']}/{p.name}" in EXCLUDE_FILES or keys_only(r.get("label", "")):
             skipped += 1
             continue
         if lid is None or not p.exists():

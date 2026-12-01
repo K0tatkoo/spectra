@@ -5,8 +5,8 @@ sent the owner's real, roomy anthem leads to "other".
 
 Upload rules (as ccm_pick.py): CC BY or CC0 only, no non-commercial / AI / remix / cover uploads.
 File rules: audio only; its own label (or, when the label is only a format, its file name) must
-name a synth part (a synth, lead, pad, arp, pluck, saw stack, chip or analog patch; or "keyboards"
-in an upload tagged synthesizer) or a synth FX (riser, sweep, downlifter, impact, zap); mixes, vocals, drums, bass, guitar, piano, organ, strings
+name a synth part (a synth, lead, pad, arp, pluck, saw stack, chip or analog patch; not "keyboards",
+which v7 took from uploads tagged synthesizer and v9 dropped) or a synth FX (riser, sweep, downlifter, impact, zap); mixes, vocals, drums, bass, guitar, piano, organ, strings
 and other instruments, previews and loop kits are dropped. Of one part in several formats the best
 is kept (WAV/FLAC over OGG over MP3).
 
@@ -39,7 +39,6 @@ FAMILIES = [
               r"\bsquare\b|chip ?tune|8.?bit|analog|\bacid\b|303|stab|\bwobble\b|\bkeys? ?synth"),
 ]
 FAM = [(n, re.compile(r, re.I)) for n, r in FAMILIES]
-KEYS = re.compile(r"\bkeyboards?\b|\bkeys\b", re.I)
 
 
 def lic_ok(url):
@@ -98,8 +97,8 @@ def main():
                 title = re.sub(r"[_\-.]+", " ", str(u.get("upload_name") or "").lower())
                 text = stem.replace(title, " ") if title else stem
             fam = family(text)
-            if not fam and "synthesizer" in tags and KEYS.search(text) and not REJECT.search(text):
-                fam = "synth"  # "keyboards" in an upload its musician tagged synthesizer: a synth part
+            # (v7 also took "keyboards" from uploads tagged synthesizer; v9 dropped that: a "keyboards" part is
+            # as often a piano or an organ, and v7 and v8 sent the owner's piano to synth. train/STEMS.md, "v9".)
             if not fam:
                 skipped[label] += 1
                 continue

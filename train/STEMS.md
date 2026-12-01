@@ -1427,6 +1427,63 @@ Reading:
   "Wobbly Bass" parts are excluded as bass lines. So its body falls to drums
   and its sub to bass, in the app as well.
 
+**v9 run (the owner's go 2026-12-01, scheduled for 23:00).** v9 starts from
+v6's weights again, with v8's steps, schedule and fixes, plus answers to what
+the owner heard on v8:
+- *No keys-only parts in synth* (`ccmixter_synth.keys_only`). A part whose
+  own label names only keys ("keyboards", "keys", "keyboards 2", "keys
+  drive"…) and no synth word is out. That is 88 parts; 148 remain (6.8 h, 9
+  held out). `ccm_pick_synth.py` no longer takes "keyboards" from
+  synthesizer-tagged uploads.
+- *Source weights:*
+  - ccMixter synth parts 3 → 5, so real synths stay at 29 % of catalog synth
+    draws (v8 30 %);
+  - the instrument renders 1 → 2, so they are 25 % of "other" draws (v8 14 %),
+    with Slakh 57 % and ccMixter parts 13 %.
+- *Drops* (`procsynth.render_growl`, `Mixer._growl`, `MixConfig.gen_growl` =
+  0.08). In 8 % of catalog examples the synth is a generated growl or wobble
+  bass:
+  - a 1- or 2-bar line in E1–E2 with rests, octave jumps, glides and pitch
+    dives;
+  - from FM, a saw stack or a square;
+  - a tempo-synced LFO per note (1/4 to 1/32, triplets) moves a wobbling
+    low-pass, vowel formants (the "yoy" growl) or the FM index;
+  - driven hard, sometimes combed, over a clean sine sub;
+  - at 124–130, 138–152 or 170–176 BPM.
+
+  Its sub below 120 Hz goes to the bass label, as a drum's does, and the body
+  is synth. That example has no catalog bass, and half the time it plays over
+  made-up drums at its tempo, ducked by the kick.
+
+  Measured: about 7.5 % of examples are drops, and the synth label holds
+  0–3 % of their energy below 80 Hz.
+- *Sampled hats* (`hardstyle.render_drums(sampled_hats=True)`,
+  `MixConfig.sampled_hats`):
+  - half the made-up hardstyle kits use a noise hat (white noise,
+    high-passed), and the metallic ones get more noise;
+  - open hats come in half the kits (before about a third);
+  - a third of the kits add a 16th-note shaker;
+  - hats sit up to louder.
+
+  The drums' share above 6 kHz goes from a median 5.9 % to 7.3 %. With the
+  flag off, the draws are as before.
+- *Stacked synths* in made-up hardstyle songs are back to v6's odds: 1, 2 or
+  3 parts at 55 / 35 / 10 % (v7–v8: 40 / 40 / 20).
+- *Measured before the run:*
+  - the mixer takes 0.42 s an example, sums exactly and stays finite with
+    warnings as errors;
+  - 15 % of examples have chops;
+  - a 40-step run from v6 trains and validates.
+- *The schedule:* the Windows task "Spectra stems v9" (S4U) runs
+  `D:\stems-clean\run-v9.cmd` (= `tools/desktop-run-v9.cmd`) at 23:00 on
+  2026-12-01, done around 10:00 on 2026-12-02.
+  - The run folder is on C:, at `C:\stems-runs\v9`: D: has 1.4 GB free and a
+    run folder takes ~0.8 GB.
+  - It renders the 24 songs to `C:\stems-listen\listen-stems-v9-compare`.
+  - It measures v9 against v6, v7 and v8 with `drum_where`, `synth_where`,
+    `lane_bands`, `dips`, the held-out sets, `vocal_leak`, `probe_synth` and
+    `cues`.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

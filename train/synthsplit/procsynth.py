@@ -890,6 +890,109 @@ def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]
     return (x / rms if rms > 0 else x), p.describe()
 
 
+def _ffill(f: np.ndarray, first: float) -> np.ndarray:
+    """Zeros carry the last non-zero value forward (and `first` before any)."""
+    idx = np.where(f > 0, np.arange(len(f)), 0)
+    np.maximum.accumulate(idx, out=idx)
+    out = f[idx]
+    out[out <= 0] = first
+    return out
+
+
+def render_growl(rng, mu: Music, total: int) -> tuple[np.ndarray, str]:
+    """A growl or wobble bass, as bass-house, dubstep and riddim drops are built on (v9, train/STEMS.md "v9").
+
+    v8 sent One Chance's drop to drums: nothing it learned sounds like a growl. A 1- or 2-bar line of
+    sixteenth-based notes in E1-E2 (rests, octave jumps, glides, pitch dives), from FM, a saw stack or a
+    square, with a tempo-synced LFO per note (1/4 to 1/32, triplets) on a wobbling low-pass, on moving vowel
+    formants (the "yoy" growl) or on the FM index; driven hard, sometimes combed, under a clean sine sub.
+    Full range, stereo (2, total), RMS 1 where it plays: the mixer gives its sub (below ~120 Hz) to the
+    bass label and the rest, the body a listener hears as the drop's lead, to synth."""
+    t = np.arange(total) / SR
+    on = mu.sections(rng)
+    on[:] = on | (rng.random() < 0.5)  # drops run long: often the whole clip
+    pat_steps = 16 * int(rng.choice([1, 2]))
+    base = mu.pitch(0, int(rng.integers(28, 40)))
+    n_deg = len(mu.scale)
+    events = []
+    i = 0
+    while i < pat_steps:
+        if rng.random() < 0.22:
+            i += int(rng.integers(1, 3))
+            continue
+        ln = min(int(rng.choice([1, 2, 2, 3, 4, 4, 6, 8])), pat_steps - i)
+        deg = int(rng.choice([0, 0, 0, 0, n_deg, 2, 4, -1, -2]))
+        frac = float(rng.choice([1 / 4, 1 / 8, 1 / 8, 1 / 12, 1 / 16, 1 / 16, 1 / 24, 1 / 32]))
+        events.append((i, ln, mu.pitch(deg, base), frac, bool(rng.random() < 0.15)))
+        i += ln
+    mode = str(rng.choice(["wobble", "growl", "growl", "fm"]))
+    shape = str(rng.choice(["sine", "saw", "tri", "steps"]))
+    f = np.zeros(total)
+    gate = np.zeros(total)
+    lfo = np.zeros(total)
+    pat_len = pat_steps * mu.step
+    for rep in np.arange(0.0, total / SR, pat_len):
+        for st, ln, midi, frac, dive in events:
+            a = rep + st * mu.step
+            if a >= total / SR or not on[min(int(a / mu.bar), mu.bars - 1)]:
+                continue
+            ia, ib = int(a * SR), min(total, int((a + ln * mu.step) * SR) - int(0.004 * SR))
+            if ib <= ia:
+                continue
+            hz = 440.0 * 2.0 ** ((midi - 69) / 12)
+            tt = t[ia:ib] - a
+            f[ia:ib] = hz * (2.0 ** (-rng.uniform(1, 3) * (tt / max(tt[-1], 1e-3)) ** 2) if dive else 1.0)
+            gate[ia:ib] = 1.0
+            ph = (tt / (frac * mu.bar)) % 1.0
+            lfo[ia:ib] = {"sine": 0.5 - 0.5 * np.cos(2 * np.pi * ph), "saw": 1 - ph, "tri": 1 - np.abs(2 * ph - 1),
+                          "steps": np.floor(ph * 4) / 3}[shape]
+    if not gate.any():
+        return np.zeros((2, total)), "growl:silent"
+    f = _ffill(f, 440.0 * 2.0 ** ((base - 69) / 12))
+    if rng.random() < 0.4:  # glide between notes
+        k = 1.0 - math.exp(-1.0 / (rng.uniform(0.015, 0.06) * SR))
+        f = np.exp(signal.lfilter([k], [1, k - 1], np.log(f), zi=[np.log(f[0]) * (1 - k)])[0])
+    src = str(rng.choice(["fm", "saw", "square"])) if mode != "fm" else "fm"
+    if src == "fm":
+        depth = rng.uniform(1.0, 6.0) * (lfo if mode == "fm" else 1.0) + rng.uniform(0.3, 2.0)
+        x = osc_fm(f, 0.0, ratio=float(rng.choice([0.5, 1.0, 1.0, 2.0, 3.0])), index=depth)
+    elif src == "saw":
+        x = sum(osc_saw(f * 2 ** (c / 1200), rng.random()) for c in rng.uniform(-18, 18, int(rng.integers(1, 4))))
+    else:
+        x = osc_pulse(f, 0.0, pw=rng.uniform(0.3, 0.5))
+    x = np.stack([x, x])
+    x = drive(x, str(rng.choice(["hard", "fold", "asym", "soft"])), rng)
+    if mode == "wobble":
+        lo, hi = rng.uniform(90, 300), rng.uniform(1500, 6000)
+        x = moving_filter(x, "lp", lo * (hi / lo) ** lfo, rng.uniform(1.0, 6.0), 2)
+    elif mode == "growl":
+        names = list(VOWELS)
+        a, b = rng.choice(len(names), 2, replace=False)
+        v0, v1 = VOWELS[names[int(a)]], VOWELS[names[int(b)]]
+        size = rng.uniform(0.7, 1.2)
+        y = rng.uniform(0.1, 0.3) * x
+        for k_, g in enumerate((1.0, 0.7, 0.4)):
+            fc = (v0[k_] + (v1[k_] - v0[k_]) * lfo) * size
+            y = y + g * moving_filter(x, "bp", fc, rng.uniform(2, 6), 1, block=128)
+        x = y
+    if rng.random() < 0.7:
+        x = drive(x, str(rng.choice(["hard", "fold", "asym", "soft"])), rng)
+    if rng.random() < 0.3:
+        x = comb(x, rng)
+    if rng.random() < 0.3:
+        x = chorus(x, rng)
+    k = 1.0 - math.exp(-1.0 / (rng.uniform(0.001, 0.004) * SR))  # declick the gate
+    env = signal.lfilter([k], [1, k - 1], gate)
+    sub = np.sin(2 * np.pi * np.cumsum(np.where(f > 65, f / 2, f)) / SR) * rng.uniform(0.4, 1.0)
+    x = (x / (np.sqrt(np.mean(x ** 2)) + 1e-9) + sub[None, :] / (np.sqrt(np.mean(sub ** 2)) + 1e-9)
+         * rng.uniform(0.5, 1.2)) * env[None, :]
+    x = np.nan_to_num(x)
+    loud = np.sqrt(np.mean(np.square(x), axis=0))
+    playing = loud > 1e-4 * (loud.max() + 1e-12)
+    rms = float(np.sqrt(np.mean(np.square(x[:, playing])))) if playing.any() else 0.0
+    return (x / rms if rms > 0 else x), f"growl:{mode}/{src}/{shape}"
+
+
 def render_synths(rng, seconds: float, mu: Music | None = None, kind_p=KIND_P,
                   count_p=COUNT_P) -> tuple[np.ndarray, dict]:
     """1–3 synth parts over one piece of music -> stereo float32 (2, N), peak ≤ 1, and what was played.

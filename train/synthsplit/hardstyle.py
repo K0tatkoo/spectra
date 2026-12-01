@@ -231,7 +231,7 @@ def _add(bus: np.ndarray, at: int, hit: np.ndarray, gain: float, pan: float = 0.
 
 
 def render_drums(rng, mu: Music, total: int, bass_out: np.ndarray | None = None,
-                 kick_styles: bool = False) -> tuple[np.ndarray, np.ndarray, dict]:
+                 kick_styles: bool = False, sampled_hats: bool = False) -> tuple[np.ndarray, np.ndarray, dict]:
     """Stereo drums + bass (2, total), the kick envelope (total,) 0..1, and what was played.
 
     With `bass_out` (2, total), the bass goes there instead of into the drums (the own-stems
@@ -249,7 +249,13 @@ def render_drums(rng, mu: Music, total: int, bass_out: np.ndarray | None = None,
 
     `kick_styles` (the own-stems model, v3): three songs in ten get a clean 808-style kick and
     about a third a held tail, so a clean held boom is heard as the bass line too. Off, the
-    draws are exactly as before (the synth splitter's data does not move)."""
+    draws are exactly as before (the synth splitter's data does not move).
+
+    `sampled_hats` (the own-stems model, v9): v7 and v8 gave the owner's hats to synth, and these
+    hats were all metallic drum-machine ones where hardstyle producers use sampled, noisy hats. On,
+    half the kits get a noise hat (white noise high-passed, as most hat samples are), the metallic
+    ones get more noise, open hats come more often, a third of the kits add a 16th-note shaker, and
+    hats sit up to louder. Off, the draws are as before."""
     beat = int(mu.beat * SR)
     raw = float(rng.uniform(0, 1))
     key_root = _hz(36 + mu.root)  # C2..B2
@@ -279,6 +285,15 @@ def render_drums(rng, mu: Music, total: int, bass_out: np.ndarray | None = None,
     crashes = rng.random() < 0.75
     in_breaks = rng.random() < 0.5  # hats and claps keep going through breakdowns
     hat_level, clap_level = rng.uniform(0.25, 0.6), rng.uniform(0.35, 0.7)
+    noise_hat, shaker = False, False
+    if sampled_hats:
+        noise_hat = bool(rng.random() < 0.5)
+        hat_noise = float(rng.uniform(0.3, 1.0))
+        open_hats = hat_style != "none" and rng.random() < 0.5
+        shaker = bool(rng.random() < 0.33)
+        shaker_band = (float(rng.uniform(3500, 6000)), float(rng.uniform(9000, 15000)))
+        shaker_decay, shaker_level = float(rng.uniform(0.015, 0.04)), float(rng.uniform(0.08, 0.25))
+        hat_level = float(rng.uniform(0.3, 0.8))
     snare_level, ride_level = rng.uniform(0.3, 0.6), rng.uniform(0.12, 0.25)
     wet = rng.uniform(0.15, 0.5)
     clean_kick, hold = False, None
@@ -326,11 +341,17 @@ def render_drums(rng, mu: Music, total: int, bass_out: np.ndarray | None = None,
                 for st in steps:
                     is_open = open_hats and st == 2 and rng.random() < 0.7
                     d = hat_decay * (rng.uniform(3, 6) if is_open else 1)
-                    hit = metal_hit(rng, int(min(0.6, 5 * d) * SR) if is_open else hat_len, hat_base, d, hat_hp,
-                                    hat_noise)
+                    m = int(min(0.6, 5 * d) * SR) if is_open else hat_len
+                    hit = noise_hit(rng, m, (hat_hp, 0), d) if noise_hat else metal_hit(rng, m, hat_base, d, hat_hp,
+                                                                                         hat_noise)
+                    hit = hit / (np.max(np.abs(hit)) + 1e-9)
                     accent = 1.0 if st == 2 else rng.uniform(0.45, 0.75)
                     _add(drums, start + st * sixteenth, hit, hat_level * accent * rng.uniform(0.85, 1.0),
                          rng.uniform(-0.3, 0.3))
+            if shaker:
+                for st in range(4):
+                    _add(drums, start + st * sixteenth, noise_hit(rng, int(0.12 * SR), shaker_band, shaker_decay),
+                         shaker_level * (1.0 if st % 2 else rng.uniform(0.5, 0.8)), rng.uniform(-0.4, 0.4))
             if ride and playing:
                 _add(drums, start, metal_hit(rng, int(0.6 * SR), hat_base * 0.7, rng.uniform(0.2, 0.4),
                                              hat_hp * 0.6, 0.2), ride_level)
@@ -360,6 +381,8 @@ def render_drums(rng, mu: Music, total: int, bass_out: np.ndarray | None = None,
     info = {"kick": "raw" if raw > 0.6 else "euphoric" if raw < 0.3 else "mid", "reverse_bass": rev,
             "breakdown_bars": int((~kick_bars).sum()), "tuned_to_chords": tuned_to_chords, "hats": hat_style,
             "claps": claps, "snare": snare}
+    if sampled_hats:
+        info["noise_hat"], info["shaker"] = noise_hat, shaker
     if kick_styles:
         info["kick_style"] = "clean" if clean_kick else info["kick"]
         info["kick_held"] = hold is not None
