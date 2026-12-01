@@ -1331,6 +1331,69 @@ things:
   - a 40-step run from v6 trained, validated and logged the new numbers;
   - catalog synth draws are Slakh 70 % and ccMixter 30 % (v7 66 / 34).
 
+**v8 result (2026-12-01).** It ran 23:00 → 09:28 with no crash (0.62 s a
+step), and renders were done at 09:36. The best `pick` came at step 50,000.
+On the real-synth check it scored 7.1 dB, with 51 % kept alone. That check's
+set is not v7's, so the numbers don't compare.
+
+On the 24 songs (`runs\v8`):
+
+| | v6 | v7 | v8 | the app |
+|---|---|---|---|---|
+| synth, where the app's synth plays | 21 % | 48 % | 43 % | 40 % |
+| synth > 6 dB under the app's | 55 % | 18 % | 23 % | |
+| synth vs the app's (median) | -13.0 dB | +0.9 dB | +0.1 dB | |
+| hats kept in drums | 60 % | 41 % | 46 % | |
+| hats in synth | 16 % | 44 % | 41 % | |
+| drum lane in breakdowns (% of mix) | 1.85 | 0.42 | 0.71 | 0.14 |
+| vocals' part of vocals + synth | 57 % | 36 % | 41 % | 50 % |
+| bass > 6 dB under the app's | 4.0 % | 8.5 % | 5.4 % | |
+| "other" vs the mix | -15.5 dB | -23.1 dB | -23.4 dB | |
+
+- *Synth:* v8 keeps most of v7's gain. It sits at the app's level and is
+  quiet in 23 % of the frames where the app's synth plays.
+  - In The Cold: 1 % quiet. Fight For Something: 7 %.
+  - Still weak: Scrap Attack 39 % and BIOS 32 %.
+  - The vocal-chop songs: One Chance 36 %, with synth and "other" trading
+    23 times a minute.
+- *Bass:* it dims less than v7's, after the 16 bass-line parts came out of
+  synth: 5.4 % of frames. In The Cold 1:34 still dims, for 9.1 s.
+- *Hats:* barely better than v7. Drums hold 26–28 % of everything above
+  6 kHz (v7 22 %, v6 46 %). A few songs came back:
+  - REWiND 42 → 68 %;
+  - Come With Me 20 → 37 %;
+  - I Want Your Soul 24 → 37 %.
+
+  Most hardstyle songs still lose their hats to synth.
+- *Vocals vs synth:* a little better than v7, still under v6 and the app.
+  Where the vocals dip, 66 % of their band is in synth (v7 71 %, v6 37 %).
+  One Chance went the other way: 51 % vocals (v7 60 %).
+- *Breakdowns:* the drum lane is still clean, except Smash The Speakers'
+  breakdown: 30 % (v7 1.8 %, v6 76 %).
+- *Generated held-out songs* (mean SDR): each model scores best on its own
+  set.
+
+  | Held-out set | v6 | v7 | v8 |
+  |---|---|---|---|
+  | v6's | 7.91 | 8.17 | 8.16 |
+  | v7's | 8.49 | 8.73 | 8.46 |
+  | v8's | 8.24 | 8.94 | 9.68 |
+
+Reading:
+- The excluded drum loops and FX were not the main reason hats go to synth.
+  v8 learns it again from v6 with them gone.
+- On their own, v6, v7 and v8 keep hats in drums alike. That holds for
+  made-up kits and for ccMixter producers' drums under real synths
+  (`hats_in_synth` 4.7–6.2 %).
+- So the hats go to synth only in the owner's dense, loud mixes. Something
+  that v7 and v8 share and v6 lacks teaches "a bright top end with a synth
+  playing is synth". The candidates:
+  - the real ccMixter synths;
+  - the hall-drowned anthem leads and the driven screeches;
+  - three stacked synths in made-up hardstyle songs;
+  - the made-up hats themselves, which are metallic drum-machine hats where
+    hardstyle uses sampled noise hats.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
