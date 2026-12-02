@@ -1546,6 +1546,49 @@ Reading:
   parts left after the cuts, and v6 keeps only 19 % of those in synth even
   alone.
 
+**v9 final by ear (the owner, 2026-12-02): "the final version".**
+- Everything picks up correctly, with no dimming and no leaks.
+- "Other" picks up instruments such as piano or sax cleanly.
+- Left: songs like One Chance, where vocals and synth still dim, distort or
+  stay quiet. And Miles Davis' The Doo Bop Song, where the model "completely
+  trips", puts the sax into vocals and dims at random.
+- **v9 final is the base checkpoint for every next run** (the owner; this
+  replaces "v6 is the starting point"). It is saved at
+  `C:\stems-runs\v9f\best.pt` and `D:\stems-clean\runs\v9f\best.pt`, with a
+  copy on the Mac (SHA-256 9e7efe10…fd3b5).
+
+The ear and the measures disagree on two of them. The hats (47 % in drums
+against the app) and the piano intro (95 % synth) sound right to the owner.
+The app is the reference, not the truth: it puts half that intro in synth
+itself.
+
+**The two songs left, measured (2026-12-02, v9 final).**
+- *The Doo Bop Song.* In the horn passages (1:30–1:45, 4:20–4:40, 250 Hz–
+  8 kHz) v9 final gives vocals 35–47 % and "other" 1–8 %. v6 gave "other"
+  20–39 %, so this is a loss since v7, not a v9 problem. On that record Miles
+  Davis plays muted trumpet, a very voice-like sound. The rap passages are
+  right (vocals 55–72 %), and the synth lane is all but silent there.
+- *One Chance.*
+  - The vocals hold 51 % of vocals + synth (the app 71 %).
+  - The louder of the two changes 20 times a minute (the app 10). The two
+    lanes hand the sound back and forth: the dimming and distortion the owner
+    hears.
+  - The synth is quiet in 35 % of the frames where the app's synth plays.
+  - The drop still goes to drums: 61–81 % above 250 Hz.
+- *What the catalog has:*
+  - Real recorded horns and reeds in "other": 1.5 h of 27 h of ccMixter
+    instrument parts (37 clips), plus 6.3 h of renders.
+  - Slakh's 70 h of brass and reed are MIDI renders, without breath, vibrato
+    or mutes.
+  - Training vocals are clean singing and speech, through a mild production
+    chain (doubling, saturation, delay, reverb) and, since v8, chops. Whole
+    EDM-processed lines are missing: pitched with their formants, hard-tuned,
+    distorted, pumped, filtered.
+  - Every example is a made-up hardstyle song or a stack of parts from
+    unrelated songs. Yet 151 ccMixter uploads in the catalog already have 3 or
+    more labelled parts of the same song (42 h; 94 of them cover 3–4 lanes;
+    10 are held out). They were only ever used one part at a time.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
