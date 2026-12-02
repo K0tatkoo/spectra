@@ -1484,6 +1484,68 @@ the owner heard on v8:
     `lane_bands`, `dips`, the held-out sets, `vocal_leak`, `probe_synth` and
     `cues`.
 
+**v9 result (2026-12-02).** It ran 23:00 → 09:28 with no crash (0.62 s a
+step), and renders were done at 09:36. The owner had restarted Tailscale that
+evening, so SSH was down for a while. The training loss ran like v8's, from
+0.644 to 0.561.
+
+*The pick chose step 1,000.* v9's own checks fell after step 1,000:
+
+| | step 1,000 | step 60,000 |
+|---|---|---|
+| real-synth SDR | 4.4 dB | 2.2–3.4 dB |
+| real synth kept alone | 19 % | 17–37 % |
+| held-out mean SDR | 9.1 | 8.8 |
+| "other" SDR | 3.8 | 2.5 |
+
+So `best.pt`, and the renders the script made, are v6 plus 1,000 steps. The
+last weights (`checkpoint.pt`, its EMA, "v9f") were rendered and measured
+separately (`C:\stems-runs\v9\v9-final.cmd`, `final_*.txt`).
+
+On the 24 songs:
+
+| | v6 | v8 | v9 @1k | v9 final | the app |
+|---|---|---|---|---|---|
+| synth, where the app's synth plays | 21 % | 43 % | 30 % | 45 % | 40 % |
+| synth > 6 dB under the app's | 55 % | 23 % | 38 % | 19 % | |
+| hats kept in drums | 60 % | 46 % | 57 % | 47 % | |
+| hats in synth | 16 % | 41 % | 26 % | 40 % | |
+| drum lane in breakdowns (% of mix) | 1.85 | 0.71 | 1.38 | 0.46 | 0.14 |
+| vocals' part of vocals + synth | 57 % | 41 % | 48 % | 38 % | 50 % |
+| bass > 6 dB under the app's | 4.0 % | 5.4 % | 2.3 % | 1.7 % | |
+| "other" vs the mix | -15.5 dB | -23.4 dB | -18.0 dB | -22.4 dB | |
+
+- *v9 final has the best synth and bass yet.*
+  - Synth sits at the app's level and is quiet in 19 % of frames: BIOS 3 %
+    (v8 32 %), Fight For Something 3 %, In The Cold 1 %, Scrap Attack 30 %.
+  - Bass dims in 1.7 % of frames. In The Cold's longest dim is 1.8 s (v8
+    9.1 s at 1:34).
+  - Breakdowns are clean.
+- *Unchanged from v8 in the final weights:*
+  - hats (47 % in drums) and vocals (38 %);
+  - "other" (quiet);
+  - Fight For Something's piano intro: 95 % synth (v8 84 %);
+  - One Chance's drop: drums 61–81 %, synth under 10 %;
+  - Open Water's intro.
+- *v9 at step 1,000* (v6 plus a short fine-tune) sits between:
+  - hats 57 % in drums, vocals 48 %, the piano intro 59 % "other";
+  - bass dims in 2.3 % of frames;
+  - but synth is quiet in 38 % of frames.
+
+Reading:
+- Neither the keys-only cut nor the noise hats nor the growls changed what
+  the fully trained model does on those passages. Every run that trains long
+  enough to learn the synth also gives the bright top end, sung lines and the
+  piano intro to synth, the way v7 and v8 did. Only the lightly trained
+  weights keep v6's hats and vocals.
+- The app itself puts 53–66 % of the piano intro in synth. Whatever sound
+  that intro is, it sits between the two lanes.
+- The held-out pick is no longer a guide. On the owner's songs v9's final
+  weights beat its step-1,000 weights on synth and bass, while v9's own
+  checks scored them lower. v9's synth check is built from the 9 held-out
+  parts left after the cuts, and v6 keeps only 19 % of those in synth even
+  alone.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
