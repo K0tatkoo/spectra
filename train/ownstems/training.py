@@ -75,6 +75,33 @@ def fixed_set(root, cfg: MixConfig, count: int, seed: int) -> dict:
             "signature": valid_signature(lib.catalog, cfg)}
 
 
+def realsong_set(root, seconds: float, count: int, seed: int) -> dict:
+    """Held-out real songs (v10): windows of ccMixter uploads whose own parts are mixed in time (the held-out
+    uploaders' songs, Mixer._real_song), with no vocal added and no width or widener, so the check is the songs
+    as their producers made them. v9's checks fell while the owner's songs got better (train/STEMS.md, "v9
+    result"); generated songs and single parts were all they held. {} with no such songs."""
+    from .audio import Library
+
+    lib = Library(root)
+    cfg = MixConfig(seconds=seconds, split="valid", real_song=1.0, real_song_vocals=0.0, mix_width=0.0, mix_diffuse=0.0)
+    mixer = Mixer(lib, cfg)
+    if not mixer.songs:
+        return {}
+    rng = np.random.default_rng(seed)
+    mixes, stems = [], []
+    for _ in range(count * 3):
+        if len(mixes) >= count:
+            break
+        ex = mixer._real_song(rng)
+        if ex is not None:
+            mixes.append(torch.from_numpy(ex.mix))
+            stems.append(torch.from_numpy(ex.stems))
+    if not mixes:
+        return {}
+    return {"mix": torch.stack(mixes), "stems": torch.stack(stems), "hardstyle": torch.zeros(len(mixes), dtype=torch.bool),
+            "songs": len(mixer.songs)}
+
+
 def leak_set(root, seconds: float, count: int, seed: int) -> dict:
     """Music with no vocals at all, built once and kept like the held-out set: whatever the model
     puts in its vocals lane here is a leak. v5 scored far better than v4 on generated songs and put

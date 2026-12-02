@@ -41,7 +41,7 @@ from ownstems.mixer import MixConfig  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
 from ownstems.training import (MixStream, fixed_set, leak_scores, leak_set, stems_loss,  # noqa: E402
-                               synth_scores, synth_set, valid_signature, validate, worker_init)
+                               synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
 
 RATE = 44100
 
@@ -129,6 +129,10 @@ def main():
                          "see training.synth_set")
     ap.add_argument("--synth-weight", type=float, default=0.3,
                     help="dB of pick per dB of the synth lane's SDR on the real synth check")
+    ap.add_argument("--realsong-clips", type=int, default=0,
+                    help="held-out real-song windows for the real-song check (0 = none); see training.realsong_set")
+    ap.add_argument("--realsong-weight", type=float, default=0.0,
+                    help="dB of pick per dB of mean SDR on the real-song check")
     ap.add_argument("--hat-weight", type=float, default=0.0,
                     help="dB of pick per dB of the drum lane's 6-16 kHz SDR on the synth check (v8: v7 gave the "
                          "drums' hats to synth); 0 = not in the pick")
@@ -232,6 +236,19 @@ def main():
             print(f"synth check: {len(synth.get('mix', []))} real held-out synth clips in {time.time() - t0:.0f} s",
                   flush=True)
 
+    realsong_path = out / "realsong.pt"
+    realsong = {}
+    if args.realsong_clips > 0:
+        if realsong_path.exists():
+            realsong = torch.load(realsong_path, weights_only=False)
+        else:
+            t0 = time.time()
+            realsong = realsong_set(args.root, args.valid_seconds, args.realsong_clips, seed=779)
+            if realsong:
+                atomic_save(realsong, realsong_path)
+            print(f"real-song check: {len(realsong.get('mix', []))} windows of {realsong.get('songs', 0)} held-out songs "
+                  f"in {time.time() - t0:.0f} s", flush=True)
+
     # A new seed per start, so a resumed run hears new songs rather than the first ones again.
     stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step)
     loader = iter(DataLoader(stream, batch_size=args.batch, num_workers=args.workers, worker_init_fn=worker_init,
@@ -272,6 +289,11 @@ def main():
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
                                          + args.synth_weight * row["valid"]["synth_real_sdr"]
                                          + args.hat_weight * row["valid"].get("drums_top_sdr", 0.0), 3)
+        if realsong:  # v10: and real held-out songs, as their producers mixed them
+            rs = validate(ema, realsong)
+            row["valid"].update({f"real_{k}": v for k, v in rs.items() if not k.startswith("hardstyle")})
+            row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
+                                         + args.realsong_weight * rs["mean_sdr"], 3)
         row["valid_seconds"] = round(time.time() - t0)
         log(row)
         score = row["valid"].get("pick", row["valid"]["mean_sdr"])

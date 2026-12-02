@@ -1589,6 +1589,65 @@ itself.
     more labelled parts of the same song (42 h; 94 of them cover 3–4 lanes;
     10 are held out). They were only ever used one part at a time.
 
+**v10 run (the owner's go 2026-12-02, scheduled for 00:00 on 2026-12-03).**
+A fine-tune of v9 final, the base checkpoint, aimed at what it still misses:
+- *The run:*
+  - 35,000 steps (~6 h) at half v9's rate (1e-4, 500 warm-up steps), from
+    `C:\stems-runs\v9f\best.pt`;
+  - v9's data and source weights all kept, so nothing it does well is
+    unlearned;
+  - run folder `C:\stems-runs\v10`.
+- *Real songs* (`Mixer._real_song`, `MixConfig.real_song` = 0.18). An example
+  is one ccMixter upload's own parts mixed in time, at its producer's balance
+  ±3 dB, each part in its lane. Half of those without vocals get a catalog
+  vocal on top. There are 117 such songs on the training side. Measured: 20 %
+  of examples, with 2–5 lanes playing.
+- *Horns and reeds are "other"* (`is_horn` on tags and names). They are drawn
+  ×2 (`horn_weight`), which makes them 24 % of "other" draws (14 % before; ×3
+  would have been a third). Brass goes through a harmon mute
+  (`harmon_mute`) 30 % of the time:
+  - a 350–700 Hz high-pass;
+  - a +9 to +16 dB nasal peak at 1.2–2.4 kHz;
+  - a 4.5–8 kHz low-pass.
+
+  In 30 % of catalog examples with vocals, the "other" part is a horn
+  (`horn_with_vocals`); measured, 9 % of all examples.
+- *EDM-processed vocal lines* (`edm_vocal`, 25 % of catalog vocals). Each
+  line gets 1–3 of:
+  - pitched by speed, -12 to +12 semitones, the formants moving with it;
+  - driven or bit-crushed;
+  - squashed in three bands, OTT-style;
+  - pumped with the beat;
+  - a telephone band or a slow band-pass sweep.
+
+  In 30 % of those examples the synth is a voice-like formant lead
+  (`edm_contrast`), so the two are heard side by side. Measured: 19 % of
+  examples. No hard-tune: pitch snapping needs a real pitch shifter.
+- *The pick hears real songs.* `training.realsong_set` takes 24 windows of
+  the 6 held-out uploads that qualify (`realsong.pt`). The pick is mean SDR -
+  0.05 × leak + 0.1 × synth_real (0.3 before; that check misled v9) + 1.0 ×
+  real_mean_sdr.
+
+  Before the run, on this check (real songs are hard):
+
+  | Model | real-song mean SDR |
+  |---|---|
+  | v6 | 4.97 |
+  | v8 | 4.79 |
+  | v9 final | 4.95 |
+- *After the run* (`tools/desktop-run-v10.cmd`):
+  - The 24 songs are rendered with both best.pt (v10) and the last weights
+    (v10f), each with its own compare page.
+  - `drum_where` and `synth_where` measure v10f, v10, v9f and v6, plus dips
+    and bands for both v10s.
+  - `tools/lane_timeline.py` follows One Chance, The Doo Bop Song and Fight
+    For Something.
+  - `vocal_leak` covers v6, v9f and v10.
+- *Measured before the run:*
+  - the mixer takes 0.37 s an example, sums exactly and stays finite with
+    warnings as errors;
+  - a 40-step run from v9 final trains, validates and logs `real_*`.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

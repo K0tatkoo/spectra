@@ -47,6 +47,13 @@ One example = five stereo stems of `seconds` each, and their sum, the mix:
 - A drop's growl is synth above ~120 Hz and bass below (v9): a share of
   examples is a generated growl or wobble bass with no catalog bass, its sub
   moved to the bass label as a drum's is (train/STEMS.md, "v9").
+- Real songs (v10). A share of examples is one ccMixter upload's own parts
+  mixed together in time, as its producer recorded them: the only coherent,
+  non-hardstyle songs the model hears (train/STEMS.md, "v10").
+- Horns and reeds are "other" (v10): weighted up, sometimes through a harmon
+  mute, and often next to a rapped or sung vocal in the same example.
+- EDM-processed vocal lines are vocals (v10): pitched with their formants,
+  driven, squashed, pumped, filtered.
 - Vocal chops are vocals (v8). A share of catalog vocals is cut into chops, as
   EDM and hardstyle drops use them: short slices of the take, pitched by speed,
   gated, placed on the beat grid in a repeating pattern. v7's formant leads
@@ -60,6 +67,7 @@ processing: what a listener would call "the vocals" of that song.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -150,6 +158,19 @@ class MixConfig:
     growl_split_hz: float = 120.0
     # v9: made-up hardstyle kits get sampled noise hats and shakers too (hardstyle.render_drums).
     sampled_hats: bool = True
+    # v10 (train/STEMS.md, "v10"): the share of examples that are a real song (one ccMixter upload's own parts
+    # mixed in time, _real_song), and the chance one without vocals gets a catalog vocal on top.
+    real_song: float = 0.18
+    real_song_vocals: float = 0.5
+    # v10: horns and reeds in "other": their draw weight times this, the chance a catalog example with vocals
+    # takes its "other" from them, and the chance a brass part goes through a harmon mute (harmon_mute).
+    horn_weight: float = 2.0  # (x3 made them a third of "other" draws; x2 about a quarter, from 14 %)
+    horn_with_vocals: float = 0.3
+    horn_mute: float = 0.3
+    # v10: the chance a catalog vocal line gets EDM processing (edm_vocal), and then the chance its example's
+    # synth is a voice-like formant lead, so the two are heard side by side.
+    edm_vocals: float = 0.25
+    edm_contrast: float = 0.3
 
 
 def _db(x: float) -> float:
@@ -375,6 +396,78 @@ def vocal_chops(x: np.ndarray, rng, bpm: float | None = None) -> np.ndarray:
     return (out / r * np.sqrt(np.mean(x.astype(np.float64) ** 2))).astype(x.dtype)
 
 
+HORN = re.compile(r"sax|trumpet|trombone|horn|brass|flute|clarinet|reed|oboe|bassoon|tuba|cornet|flugel|pipe", re.I)
+BRASS = re.compile(r"trumpet|trombone|brass|cornet|flugel|horn", re.I)
+
+
+def is_horn(c: Clip) -> bool:
+    return bool(HORN.search(" ".join(map(str, c.tags)) + " " + c.artifact))
+
+
+def harmon_mute(x: np.ndarray, rng) -> np.ndarray:
+    """A harmon-muted horn (v10): the body thinned, a strong nasal peak at 1.2-2.4 kHz, the top rolled off, as
+    Miles Davis' muted trumpet sounds; the same RMS."""
+    sos = np.stack([signal.butter(2, rng.uniform(350, 700), "hp", fs=RATE, output="sos")[0],
+                    _peaking(rng.uniform(1200, 2400), rng.uniform(9, 16), rng.uniform(1.5, 3.5)),
+                    signal.butter(2, rng.uniform(4500, 8000), "lp", fs=RATE, output="sos")[0]])
+    y = signal.sosfilt(sos, x.astype(np.float64), axis=-1)
+    return (y / (np.sqrt(np.mean(y ** 2)) + 1e-12) * np.sqrt(np.mean(x.astype(np.float64) ** 2))).astype(x.dtype)
+
+
+def edm_vocal(x: np.ndarray, rng, bpm: float | None = None) -> np.ndarray:
+    """A vocal line processed as EDM and future bass produce them (v10), 1-3 of: pitched by speed (-12..+12
+    semitones, the formants moving with it), driven or bit-crushed, squashed in three bands (OTT-style), pumped
+    with the beat, filtered (a sweep or a telephone band). Same length and RMS."""
+    n = x.shape[-1]
+    y = x.astype(np.float64)
+    beat = 60.0 / (bpm or float(rng.uniform(120, 160)))
+    t = np.arange(n) / RATE
+    done = []
+    for name in rng.permutation(["pitch", "drive", "ott", "pump", "filter"]):
+        if len(done) >= 3 or (done and rng.random() < 0.45):
+            break
+        if name == "pitch":
+            semis = float(rng.choice([-12, -7, -5, -3, 3, 5, 7, 12]))
+            fr = Fraction(1 / 2.0 ** (semis / 12)).limit_denominator(24)
+            z = signal.resample_poly(y, fr.numerator, fr.denominator, axis=-1)
+            y = np.pad(z, ((0, 0), (0, max(0, n - z.shape[1]))))[:, :n]
+        elif name == "drive":
+            peak = np.max(np.abs(y)) + 1e-9
+            if rng.random() < 0.6:
+                y = np.tanh(rng.uniform(3, 15) * y / peak) * peak
+            else:
+                bits = rng.uniform(4, 8)
+                y = np.round(y / peak * 2 ** bits) / 2 ** bits * peak
+        elif name == "ott":
+            lo = signal.sosfiltfilt(signal.butter(2, 250, "lp", fs=RATE, output="sos"), y, axis=-1)
+            hi = signal.sosfiltfilt(signal.butter(2, 3000, "hp", fs=RATE, output="sos"), y, axis=-1)
+            bands = [lo, y - lo - hi, hi]
+            out = np.zeros_like(y)
+            for b, gain in zip(bands, (rng.uniform(0.5, 1.0), 1.0, rng.uniform(1.0, 2.5))):
+                env = np.sqrt(np.maximum(ndimage.uniform_filter1d(np.mean(b ** 2, axis=0), int(0.01 * RATE)), 0.0)) + 1e-6
+                target = np.percentile(env, 80)
+                out += b * gain * np.clip((target / env) ** rng.uniform(0.4, 0.8), 0.1, 8.0)
+            y = out
+        elif name == "pump":
+            ph = (t % beat) / beat
+            g = 1 - rng.uniform(0.5, 0.95) * np.clip(1 - ph / rng.uniform(0.3, 0.7), 0, 1) ** 2
+            y = y * g
+        else:
+            if rng.random() < 0.5:  # a telephone / radio band
+                sos = signal.butter(2, [rng.uniform(300, 600), rng.uniform(2500, 4500)], "bp", fs=RATE, output="sos")
+                y = signal.sosfilt(sos, y, axis=-1)
+            else:  # a slow band-pass sweep
+                from synthsplit.procsynth import moving_filter
+                cut = 400 * (6000 / 400) ** (0.5 + 0.5 * np.sin(2 * np.pi * rng.uniform(0.05, 0.4) * t + rng.uniform(0, 6.3)))
+                y = 0.3 * y + moving_filter(y, "bp", cut, rng.uniform(0.8, 2.5), 1, block=128)
+        done.append(str(name))
+    y = np.nan_to_num(y)
+    r = np.sqrt(np.mean(y ** 2))
+    if r < 1e-7:
+        return x
+    return (y / r * np.sqrt(np.mean(x.astype(np.float64) ** 2))).astype(x.dtype)
+
+
 def master_gain(mix: np.ndarray, rng, target_db: float | None = None, ceiling_db: float = -0.3) -> np.ndarray:
     """A mastering chain's gain curve (n,), worked out on the mix: compressor, makeup gain
     up to `target_db` (RMS, dBFS), then a look-ahead limiter at `ceiling_db`.
@@ -436,8 +529,57 @@ class Mixer:
         # so one long file does not drown a thousand short ones).
         self.cum: dict[str, np.ndarray] = {}
         for s, pool in self.pools.items():
-            w = np.array([self.cfg.source_weights.get(c.source, 1.0) * min(c.seconds, 60.0) for c in pool])
+            w = np.array([self.cfg.source_weights.get(c.source, 1.0) * min(c.seconds, 60.0)
+                          * (self.cfg.horn_weight if s == "other" and is_horn(c) else 1.0) for c in pool])
             self.cum[s] = np.cumsum(w) / w.sum() if len(w) and w.sum() > 0 else np.zeros(0)
+        self.horns = [c for c in self.pools["other"] if is_horn(c)]
+        self.songs = self._song_index() if self.cfg.real_song > 0 else []
+
+    def _song_index(self) -> list[list[Clip]]:
+        """ccMixter uploads with 3+ catalog parts of one song in 2+ lanes (v10): their parts start together."""
+        by: dict[str, list[Clip]] = {}
+        for s in STEMS:
+            for c in self.lib.catalog.select(stem=s, split=self.cfg.split):
+                if c.source in ("ccmixter-parts", "ccmixter-synth") and c.seconds >= 4.0:
+                    m = re.match(r"[^/]+/(\d+)/", c.artifact)
+                    if m:
+                        by.setdefault(m.group(1), []).append(c)
+        return [v for _, v in sorted(by.items()) if len(v) >= 3 and len({c.stem for c in v}) >= 2]
+
+    def _real_song(self, rng) -> Example | None:
+        """One ccMixter upload's own parts mixed in time at its producer's balance (nudged +-3 dB), each in its
+        lane; half of those without vocals get a catalog vocal on top. None if no window has 2 lanes playing."""
+        cfg = self.cfg
+        n = int(cfg.seconds * RATE)
+        parts = self.songs[int(rng.integers(len(self.songs)))]
+        lens = sorted(c.seconds for c in parts)
+        span = lens[-2]
+        for _ in range(6):
+            start = float(rng.uniform(0, max(0.0, span - cfg.seconds)))
+            stems = np.zeros((len(STEMS), 2, n), dtype=np.float64)
+            playing: set[str] = set()
+            info: dict = {"clips": {}, "generated": False, "made": [], "real_song": parts[0].artifact.split("/")[1]}
+            for c in parts:
+                if c.seconds < start + 1.0:
+                    continue
+                x = self.lib.open(c, start, min(cfg.seconds, c.seconds - start))
+                x = (np.repeat(x[:1], 2, 0) if x.shape[0] == 1 else x[:2]).astype(np.float64)[:, :n]
+                if x.shape[1] < n:
+                    x = np.pad(x, ((0, 0), (0, n - x.shape[1])))
+                if rms_db(x) <= cfg.min_rms_db:
+                    continue
+                stems[STEMS.index(c.stem)] += x * _db(rng.uniform(-3, 3))
+                playing.add(c.stem)
+                info["clips"].setdefault(c.stem, []).append(c.artifact)
+            if len(playing) >= 2:
+                break
+        else:
+            return None
+        if "vocals" not in playing and rng.random() < cfg.real_song_vocals:
+            x = self._catalog_audio("vocals", rng, n, set(), info)
+            if x is not None:
+                stems[STEMS.index("vocals")] = self._colour(x, "vocals", rng, cfg.stem_gain_db["vocals"])
+        return self._finish(stems, info, rng, cfg.master, cfg.loudness_db)
 
     def _pick(self, stem: str, rng, avoid: set[str]) -> Clip | None:
         pool, cum = self.pools[stem], self.cum[stem]
@@ -513,6 +655,10 @@ class Mixer:
         return ex
 
     def _example(self, rng: np.random.Generator) -> Example:
+        if self.songs and rng.random() < self.cfg.real_song:
+            ex = self._real_song(rng)
+            if ex is not None:
+                return ex
         if self.generators and rng.random() < self.cfg.generated_song:
             return self._song(rng)
         cfg = self.cfg
@@ -539,13 +685,31 @@ class Mixer:
                     stems[i] = self._colour(growl["drums"], stem, rng, cfg.song_gain_db[stem], catalog=False)
                     info["made"].append(stem)
                     continue
+            if stem == "other" and self.horns and np.any(stems[STEMS.index("vocals")]) \
+                    and rng.random() < cfg.horn_with_vocals:  # v10: a horn line answering the vocal
+                c = self.horns[int(rng.integers(len(self.horns)))]
+                x = self._clip_audio(c, rng, n)
+                if x is not None:
+                    if BRASS.search(" ".join(map(str, c.tags)) + " " + c.artifact) and rng.random() < cfg.horn_mute:
+                        x = harmon_mute(x, rng)
+                    info["clips"].setdefault(stem, []).append(c.artifact)
+                    info["horn"] = True
+                    stems[i] = self._colour(x, stem, rng, cfg.stem_gain_db[stem])
+                    continue
             if rng.random() < cfg.absent[stem]:
                 continue
             layers = []
-            if stem == "synth" and self.generators and rng.random() < cfg.gen_synth:
+            contrast = stem == "synth" and info.get("edm_vocal") and rng.random() < cfg.edm_contrast
+            if stem == "synth" and self.generators and (contrast or rng.random() < cfg.gen_synth):
                 from synthsplit import procsynth  # a generated part at its own tempo, as catalog stems are
 
-                layers.append(procsynth.render_synths(rng, n / RATE)[0].astype(np.float64))
+                if contrast:  # v10: a voice-like formant lead beside the processed vocal
+                    kp = tuple(1.0 if k == "formant" else 0.0 for k in procsynth.KINDS)
+                    layers.append(procsynth.render_synths(rng, n / RATE, kind_p=kp, count_p=(1.0, 0.0, 0.0))[0]
+                                  .astype(np.float64))
+                    info["contrast"] = True
+                else:
+                    layers.append(procsynth.render_synths(rng, n / RATE)[0].astype(np.float64))
                 info["made"].append(stem)
             for _ in range(0 if layers else (2 if rng.random() < cfg.layered[stem] else 1)):
                 x = self._catalog_audio(stem, rng, n, used, info)
@@ -589,6 +753,12 @@ class Mixer:
         if stem == "vocals" and rng.random() < self.cfg.vocal_chops:  # v8: chops are vocals too
             x = vocal_chops(x, rng, bpm)
             info["chops"] = True
+        if stem == "vocals" and rng.random() < self.cfg.edm_vocals:  # v10: so are EDM-processed lines
+            x = edm_vocal(x, rng, bpm)
+            info["edm_vocal"] = True
+        if stem == "other" and rng.random() < self.cfg.horn_mute \
+                and BRASS.search(" ".join(map(str, clip.tags)) + " " + clip.artifact):
+            x = harmon_mute(x, rng)
         used.add(f"{clip.source}:{clip.group}")
         info["clips"].setdefault(stem, []).append(f"{clip.artifact}{'#' + clip.member if clip.member else ''}")
         return x
