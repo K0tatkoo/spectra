@@ -23,10 +23,12 @@ TAU = 1e-3
 
 
 class MixStream(IterableDataset):
-    """An endless stream of (mix (C, N), stems (S, C, N)) float32 tensors."""
+    """An endless stream of (mix (C, N), stems (S, C, N)) float32 tensors; with `flags` (v11) also a guard
+    flag per example: 1.0 for an ordinary example, 0.0 for one built from what the base model never trained on
+    (an EDM-processed vocal, a horn beside the vocal, the formant-lead contrast), where the synth guard stays off."""
 
-    def __init__(self, root, cfg: MixConfig, seed: int):
-        self.root, self.cfg, self.seed = root, cfg, seed
+    def __init__(self, root, cfg: MixConfig, seed: int, flags: bool = False):
+        self.root, self.cfg, self.seed, self.flags = root, cfg, seed, flags
 
     def __iter__(self):
         from .audio import Library
@@ -38,7 +40,11 @@ class MixStream(IterableDataset):
         rng = np.random.default_rng([self.seed, wid])
         while True:
             ex = mixer.example(rng)
-            yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems)
+            if self.flags:
+                new = any(ex.info.get(k) for k in ("edm_vocal", "horn", "contrast", "real_song"))
+                yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems), torch.tensor(0.0 if new else 1.0)
+            else:
+                yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems)
 
 
 def worker_init(_):

@@ -38,7 +38,8 @@ from torch.utils.data import DataLoader
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ownstems.mixer import MixConfig  # noqa: E402
-from ownstems.model import ModelConfig, StemsNet  # noqa: E402
+from ownstems import STEMS  # noqa: E402
+from ownstems.model import ModelConfig, StemsNet, net_from_checkpoint  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
 from ownstems.training import (MixStream, fixed_set, leak_scores, leak_set, stems_loss,  # noqa: E402
                                synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
@@ -133,6 +134,13 @@ def main():
                     help="held-out real-song windows for the real-song check (0 = none); see training.realsong_set")
     ap.add_argument("--realsong-weight", type=float, default=0.0,
                     help="dB of pick per dB of mean SDR on the real-song check")
+    ap.add_argument("--guard", type=Path,
+                    help="v11's synth guard: a frozen base model (best.pt) whose synth lane the new one is held to "
+                         "on ordinary examples, so new data can re-split vocals and \"other\" but not pull synth away")
+    ap.add_argument("--guard-weight", type=float, default=0.5,
+                    help="weight of the guard's loss (stems_loss on the synth lane against the guard's) in the total")
+    ap.add_argument("--mix-config", default="",
+                    help="MixConfig overrides for training and held-out examples, e.g. \"edm_vocals=0.25,horn_weight=1.5\"")
     ap.add_argument("--hat-weight", type=float, default=0.0,
                     help="dB of pick per dB of the drum lane's 6-16 kHz SDR on the synth check (v8: v7 gave the "
                          "drums' hats to synth); 0 = not in the pick")
@@ -188,9 +196,16 @@ def main():
     for item in filter(None, args.vocal_weights.split(",")):
         k, v = item.split("=")
         weights[k.strip()] = float(v)
-    mix_cfg = MixConfig(seconds=args.seconds, split="train", source_weights=weights)
+    over = {}
+    for item in filter(None, args.mix_config.split(",")):
+        k, v = (x.strip() for x in item.split("="))
+        kind = type(getattr(MixConfig(), k))  # an unknown name fails here, not silently
+        over[k] = (v.lower() in ("1", "true", "yes")) if kind is bool else kind(v)
+    if over:
+        print(f"mix config overrides: {over}", flush=True)
+    mix_cfg = MixConfig(seconds=args.seconds, split="train", source_weights=weights, **over)
 
-    valid_cfg = MixConfig(seconds=args.valid_seconds, split="valid", source_weights=weights)
+    valid_cfg = MixConfig(seconds=args.valid_seconds, split="valid", source_weights=weights, **over)
     valid_path = out / "valid.pt"
     valid = torch.load(valid_path, weights_only=False) if valid_path.exists() else None
     new_set = None
@@ -250,7 +265,16 @@ def main():
                   f"in {time.time() - t0:.0f} s", flush=True)
 
     # A new seed per start, so a resumed run hears new songs rather than the first ones again.
-    stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step)
+    guard = None
+    s_i = STEMS.index("synth")
+    if args.guard:
+        guard = net_from_checkpoint(torch.load(args.guard, map_location="cpu", weights_only=False)).eval().to(dev)
+        guard.requires_grad_(False)
+        with torch.no_grad():  # the guard's synth on the held-out set, once, for guard_synth_sdr
+            gm = normalised(valid["mix"], valid["stems"])[0]
+            valid_guard = torch.cat([guard(gm[i:i + 4].to(dev))[:, s_i].cpu() for i in range(0, len(gm), 4)])
+        print(f"synth guard: {args.guard} at weight {args.guard_weight}", flush=True)
+    stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step, flags=guard is not None)
     loader = iter(DataLoader(stream, batch_size=args.batch, num_workers=args.workers, worker_init_fn=worker_init,
                              prefetch_factor=4, persistent_workers=False,
                              pin_memory=dev.type == "cuda"))
@@ -294,6 +318,12 @@ def main():
             row["valid"].update({f"real_{k}": v for k, v in rs.items() if not k.startswith("hardstyle")})
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
                                          + args.realsong_weight * rs["mean_sdr"], 3)
+        if guard is not None:  # how far the synth lane has moved from the guard's on the held-out set (dB)
+            with torch.no_grad():
+                gm = normalised(valid["mix"], valid["stems"])[0]
+                e = torch.cat([ema(gm[i:i + 4].to(dev))[:, s_i].cpu() for i in range(0, len(gm), 4)])
+            row["valid"]["guard_synth_sdr"] = round(float(10 * torch.log10(valid_guard.square().sum()
+                                                                           / ((e - valid_guard).square().sum() + 1e-12))), 2)
         row["valid_seconds"] = round(time.time() - t0)
         log(row)
         score = row["valid"].get("pick", row["valid"]["mean_sdr"])
@@ -310,8 +340,8 @@ def main():
 
     net.train()
     last_save = time.time()
-    run_loss = run_l1 = run_spec = 0.0
-    seen = 0
+    run_loss = run_l1 = run_spec = run_guard = 0.0
+    seen = n_guard = 0
     t_data = t_step = 0.0
     t_report = time.time()
     skipped = saved_bad = 0
@@ -325,13 +355,23 @@ def main():
             t_report = time.time()
             continue
         t0 = time.perf_counter()
-        mix, stems = next(loader)
-        mix, stems = mix.to(dev, non_blocking=True), stems.to(dev, non_blocking=True)
+        batch = next(loader)
+        mix, stems = batch[0].to(dev, non_blocking=True), batch[1].to(dev, non_blocking=True)
         t1 = time.perf_counter()
         for g in opt.param_groups:
             g["lr"] = lr_at(step, args)
         m, s = normalised(mix, stems)
-        loss, parts = stems_loss(net(m), s)
+        est = net(m)
+        loss, parts = stems_loss(est, s)
+        if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples
+            keep = batch[2].to(dev) > 0.5
+            if keep.any():
+                with torch.no_grad():
+                    g_syn = guard(m[keep])[:, s_i:s_i + 1]
+                g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g_syn)
+                loss = loss + args.guard_weight * g_loss
+                run_guard += float(g_loss.detach())
+                n_guard += 1
         opt.zero_grad(set_to_none=True)
         loss.backward()
         grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.clip)
@@ -359,6 +399,7 @@ def main():
             wall = time.time() - t_report
             row = {"step": step, "loss": round(run_loss / seen, 5), "l1": round(run_l1 / seen, 5),
                    "stft": round(run_spec / seen, 5), "lr": float(f"{lr_at(step, args):.3g}"),
+                   **({"guard": round(run_guard / max(n_guard, 1), 5)} if guard is not None else {}),
                    "grad": round(float(grad), 3), "skipped": skipped, "s_per_step": round(wall / seen, 2),
                    "data_wait": round(t_data / seen, 2), "net": round(t_step / seen, 2),
                    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -367,8 +408,8 @@ def main():
             (out / "status.json").write_text(json.dumps({
                 **row, "steps": args.steps, "best_mean_sdr": best,
                 "eta_hours": round((args.steps - step) * per / 3600, 1)}, indent=1) + "\n")
-            run_loss = run_l1 = run_spec = 0.0
-            seen = 0
+            run_loss = run_l1 = run_spec = run_guard = 0.0
+            seen = n_guard = 0
             t_data = t_step = 0.0
             t_report = time.time()
 

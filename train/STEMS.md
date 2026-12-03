@@ -1715,6 +1715,44 @@ then (`MixConfig.real_song`, `horn_weight`, `horn_with_vocals`, `horn_mute`,
 The lesson is the same as v7–v9's, the other way round: whatever makes
 "other" louder takes synth with it, and the owner's ear weighs synth most.
 
+**Why v10 lost synth (measured 2026-12-03).** v10's 117 training songs hold
+19.3 h of "other" parts against 2.2 h of synth (drums 9.7, bass 5.4). By
+label they are mostly piano (37), guitars (90+), organ (12), Rhodes (9) and
+strings. 92 of the 395 "other" parts sound synth-like by their names: organ,
+Rhodes, pads, strings, FX. At 18 % of the examples, that taught "in real music
+the lead is an instrument".
+
+**v11 run (the owner's go 2026-12-03, scheduled for 23:00).** A fine-tune of
+v9 final with a synth guard, and only v10's targeted changes:
+- *The synth guard* (`--guard`, `--guard-weight` 0.5; `MixStream(flags=True)`):
+  - v9 final runs frozen beside the model in training;
+  - on every ordinary example, the synth lane's `stems_loss` against v9
+    final's synth is added to the loss. Ordinary means no EDM-processed vocal,
+    no horn beside the vocal, no contrast lead and no real song;
+  - so new data can re-split vocals and "other", but not pull synth away;
+  - each validation logs `guard_synth_sdr`: how far the synth has moved from
+    v9 final's on the held-out set.
+
+  In the loss this weighs about 2.5× the ground truth's pull on the synth
+  lane. Steps take 0.73 s instead of 0.62.
+- *Data* (`--mix-config`, new: MixConfig overrides from the command line):
+  - real songs off;
+  - horns ×1.5 (v10 ×2);
+  - a horn beside the vocal in 30 % of catalog examples with vocals;
+  - harmon mute on 30 % of brass;
+  - EDM-processed vocals at 25 %, with a formant lead beside them 30 % of the
+    time.
+- *The pick:* back to mean SDR - 0.05 × leak + 0.3 × synth_real. The real-song
+  check is logged but not weighed: it rewards "other".
+- *The run:* 35,000 steps at 1e-4 from `C:\stems-runs\v9f\best.pt` (~7 h),
+  run folder `C:\stems-runs\v11`. Both best.pt and the last weights are
+  rendered and measured against v10 and v9 final, with timelines of In The
+  Cold, One Chance, The Doo Bop Song and Fight For Something
+  (`tools/desktop-run-v11.cmd`).
+- *Measured before the run:* a 300-step run from v9 final trains, validates
+  and logs the guard loss (0.06–0.12) without skipping a step, at 0.73 s a
+  step.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
