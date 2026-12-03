@@ -1648,6 +1648,64 @@ A fine-tune of v9 final, the base checkpoint, aimed at what it still misses:
     warnings as errors;
   - a 40-step run from v9 final trains, validates and logs `real_*`.
 
+**v10 result (2026-12-03).** It ran 00:00 → 06:07 with no crash. The renders
+were done at 06:21 and everything was measured by 06:41. The pick chose step
+28,000, near the end this time.
+
+On the real-song check:
+
+| Step | real-song mean SDR |
+|---|---|
+| 1,000 | 4.83 |
+| 25,000 | 5.14 |
+| 35,000 | 5.04 |
+
+v10 (step 28k) and v10f (step 35k) measure almost the same on the 24 songs:
+
+| | v6 | v9 final | v10 (28k) | v10f (35k) | the app |
+|---|---|---|---|---|---|
+| synth, where the app's synth plays | 21 % | 45 % | 39 % | 38 % | 40 % |
+| synth > 6 dB under the app's | 55 % | 19 % | 27 % | 30 % | |
+| hats kept in drums | 60 % | 47 % | 55 % | 55 % | |
+| drum lane in breakdowns (% of mix) | 1.85 | 0.46 | 0.67 | 1.18 | 0.14 |
+| vocals' part of vocals + synth | 57 % | 38 % | 40 % | 41 % | 50 % |
+| bass > 6 dB under the app's | 4.0 % | 1.7 % | 2.4 % | 2.1 % | |
+| "other" vs the mix | -15.5 dB | -22.4 dB | -16.2 dB | -16.9 dB | |
+
+- *One Chance's vocals vs synth* match the app now:
+
+  | | v9 final | v10f | the app |
+  |---|---|---|---|
+  | vocals' part | 51 % | 67 % | 71 % |
+  | flips a minute | 20.3 | 10.4 | 10.1 |
+  | split blocks | 24 % | 9 % | |
+
+  But the verse's vocals (2:00–2:15) go 29–74 % to "other" (v9 final
+  13–49 %, v6 34–64 %). The synth there is quieter: 69 % of frames under
+  (v9 final 35 %). The drop still goes to drums (v10f 81–88 %).
+- *The Doo Bop Song's horn* is less in vocals, more in "other":
+  - 1:30–1:45: vocals 19–30 % (v9 final 33–47 %), "other" 5–25 % (v9 final
+    1–8 %);
+  - 4:20–4:45: "other" 20–46 %.
+
+  Drums still take the most of it, as in the app.
+- *Hats* are better: 55 % in drums (v9 final 47 %). "Other" is as loud as
+  v6's again.
+- *Synth* is weaker than v9 final's:
+  - In The Cold: 18 % of frames under (v9 final 1 %);
+  - Fight For Something: 15 % (3 %);
+  - BIOS: 11 % (3 %).
+
+  Some of it goes to "other" (22 % of the quiet frames' band, v9 final 13 %).
+- *Bass* is unchanged at 2.1–2.4 %; In The Cold's longest dim is 2 s.
+- *The Fight For Something intro:* 88 % synth, 9–12 % "other" (v9 final 86–95
+  / 0–6).
+
+Reading: v10 moved toward instruments and vocals and away from synth. The
+real songs and horns made "other" louder, which helped the horn and One
+Chance's vocal/synth trading. But "other" now also takes some synth, and
+some of One Chance's processed vocals.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
