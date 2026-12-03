@@ -158,19 +158,22 @@ class MixConfig:
     growl_split_hz: float = 120.0
     # v9: made-up hardstyle kits get sampled noise hats and shakers too (hardstyle.render_drums).
     sampled_hats: bool = True
-    # v10 (train/STEMS.md, "v10"): the share of examples that are a real song (one ccMixter upload's own parts
-    # mixed in time, _real_song), and the chance one without vocals gets a catalog vocal on top.
-    real_song: float = 0.18
+    # v10 (train/STEMS.md, "v10"), all OFF since the owner rolled back to v9 final (2026-12-03: "v10 is much
+    # worse", In The Cold's synth stays quiet after the drop). The v10 run used: real_song 0.18, real_song_vocals
+    # 0.5, horn_weight 2.0, horn_with_vocals 0.3, horn_mute 0.3, edm_vocals 0.25, edm_contrast 0.3.
+    # The share of examples that are a real song (one ccMixter upload's own parts mixed in time, _real_song),
+    # and the chance one without vocals gets a catalog vocal on top.
+    real_song: float = 0.0
     real_song_vocals: float = 0.5
-    # v10: horns and reeds in "other": their draw weight times this, the chance a catalog example with vocals
-    # takes its "other" from them, and the chance a brass part goes through a harmon mute (harmon_mute).
-    horn_weight: float = 2.0  # (x3 made them a third of "other" draws; x2 about a quarter, from 14 %)
-    horn_with_vocals: float = 0.3
-    horn_mute: float = 0.3
-    # v10: the chance a catalog vocal line gets EDM processing (edm_vocal), and then the chance its example's
-    # synth is a voice-like formant lead, so the two are heard side by side.
-    edm_vocals: float = 0.25
-    edm_contrast: float = 0.3
+    # Horns and reeds in "other": their draw weight times this, the chance a catalog example with vocals takes
+    # its "other" from them, and the chance a brass part goes through a harmon mute (harmon_mute).
+    horn_weight: float = 1.0
+    horn_with_vocals: float = 0.0
+    horn_mute: float = 0.0
+    # The chance a catalog vocal line gets EDM processing (edm_vocal), and then the chance its example's synth
+    # is a voice-like formant lead, so the two are heard side by side.
+    edm_vocals: float = 0.0
+    edm_contrast: float = 0.0
 
 
 def _db(x: float) -> float:

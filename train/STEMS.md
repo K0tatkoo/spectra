@@ -1706,6 +1706,15 @@ real songs and horns made "other" louder, which helped the horn and One
 Chance's vocal/synth trading. But "other" now also takes some synth, and
 some of One Chance's processed vocals.
 
+**v10 by ear (the owner, 2026-12-03): "much worse".** In The Cold's synth
+stays almost quiet after the drop. **Rolled back: v9 final stays the model
+and the base checkpoint.** v10's mixer additions are off by default since
+then (`MixConfig.real_song`, `horn_weight`, `horn_with_vocals`, `horn_mute`,
+`edm_vocals`, `edm_contrast`), with v10's values noted beside them.
+`training.realsong_set` and `tools/lane_timeline.py` stay: they only measure.
+The lesson is the same as v7–v9's, the other way round: whatever makes
+"other" louder takes synth with it, and the owner's ear weighs synth most.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
