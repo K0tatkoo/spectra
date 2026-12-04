@@ -3,7 +3,8 @@
 MUSDB18-HQ has four stems: vocals, drums, bass, other. SpectraGate has five; its synth and "other"
 (instruments) together are MUSDB's "other". One difference stays: SpectraGate gives a drum's sub (below
 120 Hz, from the hit on) to the bass lane (train/STEMS.md, v4), where MUSDB counts a kick's whole body as
-drums, which costs SpectraGate some drums and bass SDR here.
+drums, which costs SpectraGate some drums and bass SDR here; `score --relabel` scores against references
+relabelled to SpectraGate's convention, to see how much (that is not the benchmark's number).
 
 Two steps, in two environments (the scorer's packages stay out of the training venv):
 
@@ -83,8 +84,16 @@ def evaluate(refs: np.ndarray, ests: np.ndarray):
 
 
 def score_one(job):
-    song, est_dir = job
+    song, est_dir, relabel = job
     refs = np.stack([sf.read(song / f"{t}.wav", dtype="float64", always_2d=True)[0] for t in TARGETS])
+    if relabel:
+        # SpectraGate's own convention (ownstems/mixer.drum_sub): a drum's sub below 120 Hz is the bass lane's.
+        from scipy import signal
+
+        d, b = TARGETS.index("drums"), TARGETS.index("bass")
+        sub = signal.sosfiltfilt(signal.butter(4, 120.0, "lowpass", fs=RATE, output="sos"), refs[d], axis=0)
+        refs[d] = refs[d] - sub
+        refs[b] = refs[b] + sub
     ests = np.stack([sf.read(est_dir / song.name / f"{t}.wav", dtype="float64", always_2d=True)[0] for t in TARGETS])
     n = min(refs.shape[1], ests.shape[1])
     refs, ests = refs[:, :n], ests[:, :n]
@@ -98,7 +107,7 @@ def cmd_score(args):
     from multiprocessing import Pool
 
     songs = sorted(p for p in (args.musdb / "test").iterdir() if (p / "mixture.wav").exists())
-    jobs = [(s, args.est) for s in songs if all((args.est / s.name / f"{t}.wav").exists() for t in TARGETS)]
+    jobs = [(s, args.est, args.relabel) for s in songs if all((args.est / s.name / f"{t}.wav").exists() for t in TARGETS)]
     print(f"scoring {len(jobs)} of {len(songs)} songs on {args.workers} processes", flush=True)
     per: dict[str, dict] = {}
     t0 = time.time()
@@ -135,6 +144,9 @@ def main():
     c.add_argument("--est", required=True, type=Path)
     c.add_argument("--json", type=Path)
     c.add_argument("--workers", type=int, default=6)
+    c.add_argument("--relabel", action="store_true",
+                   help="score against the references relabelled to SpectraGate's convention (drums below 120 Hz "
+                        "are bass), to see what that convention costs; not the benchmark's number")
     args = ap.parse_args()
     {"separate": cmd_separate, "score": cmd_score}[args.cmd](args)
 

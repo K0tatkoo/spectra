@@ -1877,6 +1877,60 @@ A comparable number needs SpectraGate run on MUSDB18-HQ's test songs, with
 synth and "other" merged into "other". MUSDB18 is licensed for non-commercial
 research, so whether to use it, even only to measure, is the owner's call.
 
+**MUSDB18-HQ benchmark (the owner's go 2026-12-04; to measure, never to
+train).**
+- *How it was run:*
+  - `tools/fetch_musdb_test.py` read only the 50 test songs (11 GB) out of
+    Zenodo's 22.7 GB zip by byte ranges, since C: had 34 GB free. zipfile
+    checked every member's CRC-32. They are in `C:\musdb18hq\test`.
+  - `tools/bench_musdb.py separate` ran SpectraGateV11 as `separate.py` does,
+    with synth + "other" as MUSDB's "other". The estimates are in
+    `C:\musdb-est\SpectraGateV11`.
+  - `score` used BSS Eval v4, museval's own `metrics.py` with the arguments
+    `museval.evaluate` passes (mode v4, 1 s windows), loaded alone because
+    the museval package imports stempeg, which needs ffmpeg. It ran in its
+    own venv, `C:\musdb-eval`. Checked on a toy case: noise at -20 dB scores
+    20.0 dB.
+  - Scoring took 19 min on 6 processes.
+
+| MUSDB18-HQ test, dB | vocals | drums | bass | other | mean |
+|---|---|---|---|---|---|
+| **SDR (the benchmark)** | 5.43 | 1.16 | -0.87 | 3.57 | **2.32** |
+| SIR | 10.45 | 7.06 | 0.07 | 5.07 | 5.66 |
+| SAR | 4.67 | 1.33 | 7.76 | 3.24 | 4.25 |
+| ISR | 12.33 | 2.11 | 6.39 | 8.36 | 7.30 |
+| uSDR (whole song) | 5.46 | 1.49 | -0.82 | 3.59 | 2.43 |
+| SDR, references relabelled to SpectraGate's convention (`--relabel`: drums below 120 Hz are bass) | 5.78 | 3.89 | 9.60 | 3.84 | 5.78 |
+
+Reading:
+- *The headline number is 2.3 dB.* For comparison, published SDR on MUSDB18
+  (HQ):
+  - live StemgenRT about 4.5;
+  - Open-Unmix about 5.3;
+  - HT Demucs about 9.0;
+  - BS-RoFormer about 9.8.
+- *Most of the gap is the kick convention the owner chose* (a kick's sub is
+  bass, v4).
+  - MUSDB counts the whole kick as drums, so the bass lane carries "drums"
+    and SIR is 0.07 dB.
+  - Bass is under 0 dB on 58 % of the songs, and drums never pass 6.5 dB.
+  - Scored against references relabelled to that convention: bass 9.6 dB,
+    drums 3.9, mean 5.8.
+  - So under its own definition the model is level with Open-Unmix and
+    above live StemgenRT. It is still well behind the large offline models.
+- *Vocals (5.4) and "other" (3.6) are genuinely behind*, by 3–4 dB on
+  Demucs-class models. MUSDB is mostly pop and rock. SpectraGate learnt from
+  made-up hardstyle and stacks of unrelated parts, and has never heard a
+  real full-band mix as a whole. Its best songs reach 11 dB on vocals and 11
+  on bass.
+- *Two levers, both the owner's choice:*
+  - The kick convention: keep it, or score as MUSDB does.
+  - Real full-band songs with their stems, which the clean-data rule makes
+    scarce (v10's ccMixter songs were the attempt, and cost synth).
+- *Kept for next time:* `C:\musdb18hq` (11 GB) and the estimates (~6 GB). A
+  new checkpoint is benchmarked by running `bench_musdb.py` `separate` and
+  then `score` again.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
