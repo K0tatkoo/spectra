@@ -1787,9 +1787,14 @@ Reading: with the synth held, v11 learned only a small part of the new
 material in 35,000 steps. The guard is the safe way to train further from
 v9 final.
 
-**v11 by ear (the owner, 2026-12-04): worse than v9 final. v9 final stays
-the model and the base.** The owner asked to compare new runs against v9
-final rather than the app. `tools/compare_listen.py --ref <dir> --ref-label
+**v11 by ear (the owner, 2026-12-04): no audible difference from v9 final**
+on the v9-final-vs-v11 page. (An earlier note here read the owner's first
+message as "worse"; the owner then said they hear no difference.) By the
+numbers the two are equal outside the two target songs. On those, v11 is
+slightly ahead: One Chance's vocals 56 % against 51 %, with 17.5 flips a
+minute against 20.3; the Doo Bop horn in vocals 17–34 % against 33–47 %.
+Which one is the base is the owner's call. The owner asked to compare new runs
+against v9 final rather than the app. `tools/compare_listen.py --ref <dir> --ref-label
 <name>` now builds a model-vs-model page from two `separate.py` outputs. The
 first is `C:\stems-listen\listen-v9f-vs-v11f`, launch entry
 `stems-listen-v9f-vs-v11f`.
