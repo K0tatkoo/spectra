@@ -21,7 +21,9 @@ public enum Stem: String, CaseIterable, Sendable {
         case .drums: "Drums"
         case .bass: "Bass"
         case .vocals: "Vocals"
-        case .other: "Other"
+        // Everything played that is not vocals, a synth, bass or drums: the owner's "instruments" (2026-11-27;
+        // the raw value stays OTHER, the Kotlin name).
+        case .other: "Instruments"
         case .synth: "Synth"
         }
     }

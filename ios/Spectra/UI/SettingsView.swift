@@ -165,9 +165,9 @@ struct SettingsView: View {
                     Text("A playing file is separated by SpectraGateV11, Spectra's own model, into vocals, synth, instruments, "
                         + "bass and drums: it listens to seconds on both sides of every moment, so it works ahead of the "
                         + "playhead, and a seek waits a moment for it. The mic and other apps always use the live model. "
-                        + "The Stems page splits the music into vocals, other, bass and drums with a neural network running "
+                        + "The Stems page splits the music into vocals, instruments, bass and drums with a neural network running "
                         + "on this \(UIDevice.current.model) — nothing is uploaded. It only runs while that page is on screen. The synth lane "
-                        + "takes synth leads and pads out of the vocals and other stems; it is tuned for electronic music, "
+                        + "takes synth leads and pads out of the vocals and instruments stems; it is tuned for electronic music, "
                         + "hardstyle above all.")
                 }
 

@@ -223,7 +223,7 @@ private struct StemHoldToggles: View {
                     Text("Hold still").font(.caption).foregroundStyle(.secondary)
                     hold("Vocals", $model.settings.holdVocals)
                     if gate || (model.settings.stemSynth && StemModels.hasSynth) { hold("Synth", $model.settings.holdSynth) }
-                    hold(gate ? "Instruments" : "Other", $model.settings.holdOther)
+                    hold("Instruments", $model.settings.holdOther)
                     hold("Bass", $model.settings.holdBass)
                     hold("Drums", $model.settings.holdDrums)
                 }

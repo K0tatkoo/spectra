@@ -382,8 +382,7 @@ public final class ScopeRunner: @unchecked Sendable {
                     trace = lock.freeRunning(laneFree, windowMs: s.scopeWindowMs, points: ScopeRunner.points, dtMs: dt)
                 }
             }
-            // SpectraGate's "other" is everything played that is not a synth: the owner's "instruments".
-            return StemLane(name: stem == .other ? "Instruments" : stem.label,
+            return StemLane(name: stem.label,
                             trace: trace ?? ScopeTrace.quiet(points: ScopeRunner.points, windowMs: s.scopeWindowMs, levelDb: -120),
                             slot: stem.ordinal)
         }

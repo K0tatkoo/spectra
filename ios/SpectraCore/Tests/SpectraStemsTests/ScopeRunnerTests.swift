@@ -55,7 +55,7 @@ extension StemsTests {
             let bassAlone = lane(defaults, "Bass").filter { $0.mode == .pitch && $0.note == "A1" }.count
             print("defaults: bass \(bassAlone)/\(defaults.count) locked to A1")
             #expect(Double(bassAlone) > Double(defaults.count) * 0.8)
-            for name in ["Vocals", "Other", "Drums"] {
+            for name in ["Vocals", "Instruments", "Drums"] {
                 let traces = lane(defaults, name)
                 #expect(traces.allSatisfy { $0.mode != .pitch && $0.mode != .hit }, "\(name) is held still with hold off")
                 #expect(traces.allSatisfy { !$0.stale }, "\(name) shows a held-over picture with hold off")
@@ -91,7 +91,7 @@ extension StemsTests {
             let frames = Array(player.play(held, 4.0).suffix(40))
             let names = frames.last!.stems.map(\.name)
             print("lanes: \(names) · synth \(String(describing: frames.last!.stemsInfo?.synth?.state))")
-            #expect(names == ["Vocals", "Synth", "Other", "Bass", "Drums"])
+            #expect(names == ["Vocals", "Synth", "Instruments", "Bass", "Drums"])
             #expect(frames.last!.stemsInfo?.synth?.state == .running)
 
             let synth = lane(frames, "Synth")
@@ -108,7 +108,7 @@ extension StemsTests {
             var off = held
             off.stemSynth = false
             let last = player.play(off, 1.0).last!
-            #expect(last.stems.map(\.name) == ["Vocals", "Other", "Bass", "Drums"])
+            #expect(last.stems.map(\.name) == ["Vocals", "Instruments", "Bass", "Drums"])
             #expect(last.stemsInfo?.synth == nil)
             runner.release()
         }
