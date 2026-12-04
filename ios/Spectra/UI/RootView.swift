@@ -210,6 +210,11 @@ private struct TimeBaseStepper: View {
 private struct StemHoldToggles: View {
     @Environment(AppModel.self) private var model
 
+    /// SpectraGate separates what is playing: a file, with the model in this build and chosen in Settings.
+    private var gate: Bool {
+        model.settings.source == .file && model.settings.stemEngine == .gate && StemModels.hasGate
+    }
+
     var body: some View {
         @Bindable var model = model
         ScrollView(.horizontal, showsIndicators: false) {
@@ -217,8 +222,8 @@ private struct StemHoldToggles: View {
                 HStack(spacing: 8) {
                     Text("Hold still").font(.caption).foregroundStyle(.secondary)
                     hold("Vocals", $model.settings.holdVocals)
-                    if model.settings.stemSynth && StemModels.hasSynth { hold("Synth", $model.settings.holdSynth) }
-                    hold("Other", $model.settings.holdOther)
+                    if gate || (model.settings.stemSynth && StemModels.hasSynth) { hold("Synth", $model.settings.holdSynth) }
+                    hold(gate ? "Instruments" : "Other", $model.settings.holdOther)
                     hold("Bass", $model.settings.holdBass)
                     hold("Drums", $model.settings.holdDrums)
                 }

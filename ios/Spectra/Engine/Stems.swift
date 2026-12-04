@@ -5,8 +5,9 @@ import SpectraStems
 
 /// The stems and the held-still scopes, as the engine drives them: the ported
 /// ScopeRunner, with its models from the app bundle. The StemgenRT model is
-/// put there by the build (tools/stem-model.sh); the synth model and the
-/// licences are the Android app's own files.
+/// put there by the build (tools/stem-model.sh), and so is SpectraGate
+/// (tools/spectragate-model.sh); the synth model and the licences are the
+/// Android app's own files.
 enum StemModels {
     struct Missing: Error, CustomStringConvertible {
         let description: String
@@ -16,6 +17,12 @@ enum StemModels {
     static let synthURL = Bundle.main.url(forResource: "synth-split", withExtension: "onnx")
 
     static var hasSynth: Bool { synthURL != nil }
+
+    /// SpectraGate, Spectra's own model, or nil in a build without it (ios/tools/spectragate-model.sh copies it
+    /// from ~/stems-models at build time: it is not in git).
+    static let gateURL = Bundle.main.url(forResource: Gate.asset, withExtension: "onnx")
+
+    static var hasGate: Bool { gateURL != nil }
 
     static func makeRunner(rate: Int) -> HeldScopes {
         let modelURL: () throws -> URL = {
@@ -40,5 +47,15 @@ extension ScopeRunner: HeldScopes {
                  wants: ScopeWants, settings: Settings, blockMs: Float) {
         process(left, right, frames: frames, wants: Wants(stems: wants.stems, hold: wants.hold, nes: wants.nes),
                 settings: settings, blockMs: blockMs)
+    }
+
+    /// A file is playing: SpectraGate separates it ahead of the playhead, when this build has the model. Four
+    /// threads: it is background work, and the more of the song is ready, the further a seek can land.
+    func attachFile(_ url: URL?, playhead: @escaping @Sendable () -> Int64) {
+        guard let url, let model = StemModels.gateURL else {
+            attachFile(nil as GateFileStems?, playhead: playhead)
+            return
+        }
+        attachFile(GateFileStems(fileURL: url, modelFile: model, threads: 4), playhead: playhead)
     }
 }

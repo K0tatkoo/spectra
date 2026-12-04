@@ -169,6 +169,10 @@ final class AudioEngine: @unchecked Sendable {
         var block = [Float](repeating: 0, count: s.fftSize)
         var hop = s.hopSize
         let scopes = makeScopes(rate)
+        // A file: the Stems page may show it separated ahead of the playhead (SpectraGate), at the player's own place.
+        if let file = cap as? FileCapture {
+            scopes.attachFile(file.url) { [weak file] in file?.playheadAt44k ?? 0 }
+        }
         let scopeL = MonoRing(size: Self.scopeSpan)
         let scopeR = MonoRing(size: Self.scopeSpan)
         var column = [UInt8](repeating: 0, count: Self.spectrogramRows)
@@ -402,6 +406,8 @@ struct ScopeWants: Sendable {
 protocol HeldScopes: AnyObject {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float)
+    /// The file that is playing (nil: none), and where the player is in it, in 44.1 kHz frames.
+    func attachFile(_ url: URL?, playhead: @escaping @Sendable () -> Int64)
     var latest: ScopeFrame? { get }
     var latestNes: NesReading? { get }
     func reset()
@@ -411,6 +417,7 @@ protocol HeldScopes: AnyObject {
 final class NoScopes: HeldScopes {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float) {}
+    func attachFile(_ url: URL?, playhead: @escaping @Sendable () -> Int64) {}
     var latest: ScopeFrame? { nil }
     var latestNes: NesReading? { nil }
     func reset() {}

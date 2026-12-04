@@ -150,6 +150,9 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Picker("Model for files", selection: $model.settings.stemEngine) {
+                        ForEach(StemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Toggle("Synth lane", isOn: $model.settings.stemSynth)
                     Picker("Stem model threads", selection: $model.settings.stemThreads) {
                         Text("1 core").tag(1)
@@ -159,7 +162,10 @@ struct SettingsView: View {
                 } header: {
                     Text("Stems")
                 } footer: {
-                    Text("The Stems page splits the music into vocals, other, bass and drums with a neural network running "
+                    Text("A playing file is separated by SpectraGateV11, Spectra's own model, into vocals, synth, instruments, "
+                        + "bass and drums: it listens to seconds on both sides of every moment, so it works ahead of the "
+                        + "playhead, and a seek waits a moment for it. The mic and other apps always use the live model. "
+                        + "The Stems page splits the music into vocals, other, bass and drums with a neural network running "
                         + "on this \(UIDevice.current.model) — nothing is uploaded. It only runs while that page is on screen. The synth lane "
                         + "takes synth leads and pads out of the vocals and other stems; it is tuned for electronic music, "
                         + "hardstyle above all.")

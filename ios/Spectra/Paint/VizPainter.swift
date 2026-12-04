@@ -626,6 +626,22 @@ final class VizPainter {
     }
 
     private func drawStemsFooter(_ ctx: GraphicsContext, _ r: CGRect, _ info: StemsInfo, _ s: Settings) {
+        if let file = info.file {
+            // SpectraGate over a file: how much of the song is separated, and how fast.
+            let left: String
+            if !file.ready { left = "\(file.model) · separating ahead of the playhead…" }
+            else if file.done >= 1 { left = "\(file.model) · whole song separated on this iPhone" }
+            else { left = "\(file.model) · \(Int(file.done * 100)) % of the song separated" }
+            let right = file.speed > 0 ? String(format: "%.1f× real time", file.speed) : "loading…"
+            let rightText = ctx.resolve(mono(right, 9, palette.textFaint))
+            let leftText = ctx.resolve(mono(left, 9, file.ready ? palette.textFaint : palette.warn))
+            ctx.draw(rightText, at: CGPoint(x: r.maxX, y: r.maxY - 2), anchor: .bottomTrailing)
+            let room = r.width - rightText.measure(in: r.size).width - 10
+            if leftText.measure(in: r.size).width <= room {
+                ctx.draw(leftText, at: CGPoint(x: r.minX, y: r.maxY - 2), anchor: .bottomLeading)
+            }
+            return
+        }
         let load = String(format: "%.2f", info.load)
         let synth = info.synth
         // Above 1 the phone separates a second of music in more than a second.

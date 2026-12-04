@@ -28,6 +28,21 @@ public enum SourceKind: String, CaseIterable, Codable, Sendable {
 /// How iOS prepares the microphone. The measurement mode is iOS's counterpart
 /// of Android's UNPROCESSED source: no automatic gain, no noise suppression,
 /// no voice processing — the only defensible choice for measurement.
+/// The model that separates a playing file on the Stems page.
+public enum StemEngine: String, CaseIterable, Codable, Sendable {
+    /// Spectra's own model, trained on clean data; sees seconds on both sides, so files only.
+    case gate = "GATE"
+    /// StemgenRT, live: 2.9 ms behind the sound.
+    case live = "LIVE"
+
+    public var label: String {
+        switch self {
+        case .gate: "SpectraGateV11"
+        case .live: "StemgenRT (live)"
+        }
+    }
+}
+
 public enum MicMode: String, CaseIterable, Codable, Sendable {
     case measurement = "MEASUREMENT"
     case standard = "STANDARD"
@@ -305,6 +320,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var stemSynth: Bool = true
     /// CPU threads for the stem model. One is usually fastest: the work per call is tiny.
     public var stemThreads: Int = 1
+    /// Which model separates a playing file: Spectra's own SpectraGate (ahead of the playhead) or the live
+    /// StemgenRT. Mic and other-apps input always use the live one. iOS only for now.
+    public var stemEngine: StemEngine = .gate
     public var nesRegion: Nes2A03.Region = .ntsc
 
     // ---- oscilloscope ----------------------------------------------------

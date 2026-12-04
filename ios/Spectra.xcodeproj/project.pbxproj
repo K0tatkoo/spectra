@@ -14,22 +14,22 @@
 		0F732714ACC40EAD15166CF9 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 0B098BC9CE9FFA9A2526477F /* PrivacyInfo.xcprivacy */; };
 		1089166E83483F21AB2DCDA5 /* SpectraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2425CB59BFE4F70929658B44 /* SpectraApp.swift */; };
 		1A4D10BB6E9FE5CB3633E965 /* VizPainter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE18EACEFB13998DA079188D /* VizPainter.swift */; };
+		237C78390FC866CCACCFF377 /* synth-split.onnx in Resources */ = {isa = PBXBuildFile; fileRef = 59B1AE688CB83E30DFBE0DB9 /* synth-split.onnx */; };
 		2580943ADF24858E33C34FB0 /* SpectraBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = EB167D79DB6167F2F4079490 /* SpectraBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2848FDDA30C3B1822C98901A /* BroadcastRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E0AC0D27293E3B27B1B166 /* BroadcastRing.swift */; };
 		39FA2C732D0A1A4D021F02B5 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CFB0E4E2FB251214B9EA1862 /* Assets.xcassets */; };
 		3D48905FF23427E36960315C /* TubePainter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7AA02AB81F79D021513607 /* TubePainter.swift */; };
 		3EAE450EB1E446E66C2AFBC0 /* SourceSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F57A414B8868BEB050102748 /* SourceSheet.swift */; };
+		4A540C31047AD85239A8D2B8 /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = 05938F5709DC042D9E448420 /* licenses */; };
 		527FBEE1734105BDEDBAB87D /* AudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF81F7F38AF4EF76BBDFADC1 /* AudioCapture.swift */; };
 		59920C7FEF75E0AC429733E3 /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59652D4C0B4B627B30517FF4 /* SampleHandler.swift */; };
 		5ECD8ECF48CE2F122D7D0385 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B002C8E24706188A705DFEC /* AppModel.swift */; };
 		67002BD7873FD81D273904E2 /* BroadcastRing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8E0AC0D27293E3B27B1B166 /* BroadcastRing.swift */; };
 		77EC4813A5D73BBF80FB9A88 /* VersionLabel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C476397FE353FD80BFD7AFDE /* VersionLabel.swift */; };
-		899F9F5E816F8358B1F8385D /* licenses in Resources */ = {isa = PBXBuildFile; fileRef = D7091570AEE48B3A6F4D9E95 /* licenses */; };
 		8AE544D10037EADA96805A5F /* SettingsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BA674E48082148F99E5DDA2 /* SettingsStore.swift */; };
 		954A34AB807195EE6955252F /* MicCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36EDCCD8233BED435AF1EBC1 /* MicCapture.swift */; };
 		A4D7CE68E44746C877FA2714 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A166BEB590036EA2914E8D6 /* SettingsView.swift */; };
 		B2D26F26AFC820CC37A46B53 /* Stems.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7929F7A0AE46CA446F0D53E8 /* Stems.swift */; };
-		C4AB0C6A0A4D14D6BA383124 /* synth-split.onnx in Resources */ = {isa = PBXBuildFile; fileRef = 390C2BD98E96B6A038BDBAD1 /* synth-split.onnx */; };
 		C5346798DA018FE357A18BEA /* WelcomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93AFFB09B016B61A5B4A2CF3 /* WelcomeView.swift */; };
 		DDF014B5EFCFE4D6005BACAF /* FileCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE97B2AC18344787FF1545B /* FileCapture.swift */; };
 		DFDF50B2F187B29BFB1C2EB7 /* Legal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6833811907D3C828A9FE43 /* Legal.swift */; };
@@ -64,16 +64,17 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		05938F5709DC042D9E448420 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = ../app/src/main/assets/licenses; sourceTree = SOURCE_ROOT; };
 		0B098BC9CE9FFA9A2526477F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		2425CB59BFE4F70929658B44 /* SpectraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpectraApp.swift; sourceTree = "<group>"; };
 		2A23931122F1E0125CE5114C /* SampleRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleRing.swift; sourceTree = "<group>"; };
 		36EDCCD8233BED435AF1EBC1 /* MicCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicCapture.swift; sourceTree = "<group>"; };
-		390C2BD98E96B6A038BDBAD1 /* synth-split.onnx */ = {isa = PBXFileReference; path = "synth-split.onnx"; sourceTree = "<group>"; };
 		3A6833811907D3C828A9FE43 /* Legal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Legal.swift; sourceTree = "<group>"; };
 		4AE97B2AC18344787FF1545B /* FileCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileCapture.swift; sourceTree = "<group>"; };
 		4BA674E48082148F99E5DDA2 /* SettingsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsStore.swift; sourceTree = "<group>"; };
 		4C7AA02AB81F79D021513607 /* TubePainter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TubePainter.swift; sourceTree = "<group>"; };
 		59652D4C0B4B627B30517FF4 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		59B1AE688CB83E30DFBE0DB9 /* synth-split.onnx */ = {isa = PBXFileReference; path = "synth-split.onnx"; sourceTree = "<group>"; };
 		5C8E2BC2D1A3C879E43E0C46 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		643DAAA8F4A15075134FFB02 /* Spectra.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Spectra.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6B002C8E24706188A705DFEC /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -92,7 +93,6 @@
 		CFB0E4E2FB251214B9EA1862 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D102F09FEED157D7DEA07C5F /* AudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEngine.swift; sourceTree = "<group>"; };
 		D63FB05F9C7DAA1BCE560257 /* Spectra.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Spectra.entitlements; sourceTree = "<group>"; };
-		D7091570AEE48B3A6F4D9E95 /* licenses */ = {isa = PBXFileReference; lastKnownFileType = folder; name = licenses; path = ../app/src/main/assets/licenses; sourceTree = SOURCE_ROOT; };
 		E125B7BFD5A82903CD154580 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		E8E0AC0D27293E3B27B1B166 /* BroadcastRing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BroadcastRing.swift; sourceTree = "<group>"; };
 		EB167D79DB6167F2F4079490 /* SpectraBroadcast.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = SpectraBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -113,13 +113,12 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
-		07B02FAFF6F0447B0EF29475 /* assets */ = {
+		0F987913F853F903CBF07560 /* stems */ = {
 			isa = PBXGroup;
 			children = (
-				D7091570AEE48B3A6F4D9E95 /* licenses */,
-				78B518F2F8A11A08B8B22C47 /* stems */,
+				59B1AE688CB83E30DFBE0DB9 /* synth-split.onnx */,
 			);
-			path = assets;
+			path = stems;
 			sourceTree = "<group>";
 		};
 		3A8295E80913DD9CD24834D4 /* Spectra */ = {
@@ -139,14 +138,6 @@
 			path = Spectra;
 			sourceTree = "<group>";
 		};
-		448812276F2258D5658124B1 /* src */ = {
-			isa = PBXGroup;
-			children = (
-				5368243D93C227060F144193 /* main */,
-			);
-			path = src;
-			sourceTree = "<group>";
-		};
 		46E31C878E1B47019464E92A /* Audio */ = {
 			isa = PBXGroup;
 			children = (
@@ -157,6 +148,15 @@
 				2A23931122F1E0125CE5114C /* SampleRing.swift */,
 			);
 			path = Audio;
+			sourceTree = "<group>";
+		};
+		47D7413EE15234E2CFB16D8A /* assets */ = {
+			isa = PBXGroup;
+			children = (
+				05938F5709DC042D9E448420 /* licenses */,
+				0F987913F853F903CBF07560 /* stems */,
+			);
+			path = assets;
 			sourceTree = "<group>";
 		};
 		4EF090D01B0A4AFBB1A364AA /* UI */ = {
@@ -171,12 +171,12 @@
 			path = UI;
 			sourceTree = "<group>";
 		};
-		5368243D93C227060F144193 /* main */ = {
+		5AE3F5B8E0D8E8E343D36A41 /* src */ = {
 			isa = PBXGroup;
 			children = (
-				07B02FAFF6F0447B0EF29475 /* assets */,
+				BFA835140FB4FA65D5B946FB /* main */,
 			);
-			path = main;
+			path = src;
 			sourceTree = "<group>";
 		};
 		62E5B1C16BB7B8876AD095B6 /* SpectraBroadcast */ = {
@@ -190,20 +190,21 @@
 			path = SpectraBroadcast;
 			sourceTree = "<group>";
 		};
-		78B518F2F8A11A08B8B22C47 /* stems */ = {
+		8F035BBFDE3042C27A1511C9 /* app */ = {
 			isa = PBXGroup;
 			children = (
-				390C2BD98E96B6A038BDBAD1 /* synth-split.onnx */,
-			);
-			path = stems;
-			sourceTree = "<group>";
-		};
-		867C0C8C42F4B2029F900407 /* app */ = {
-			isa = PBXGroup;
-			children = (
-				448812276F2258D5658124B1 /* src */,
+				5AE3F5B8E0D8E8E343D36A41 /* src */,
 			);
 			path = app;
+			sourceTree = "<group>";
+		};
+		9F39D432D9A9798ADF26D966 /* Spectra-gate */ = {
+			isa = PBXGroup;
+			children = (
+				8F035BBFDE3042C27A1511C9 /* app */,
+			);
+			name = "Spectra-gate";
+			path = ..;
 			sourceTree = "<group>";
 		};
 		BB91EACF79727B72A25444CA /* Model */ = {
@@ -217,13 +218,12 @@
 			path = Model;
 			sourceTree = "<group>";
 		};
-		C263B2F1E28E4F12F4A14E53 /* Spectra */ = {
+		BFA835140FB4FA65D5B946FB /* main */ = {
 			isa = PBXGroup;
 			children = (
-				867C0C8C42F4B2029F900407 /* app */,
+				47D7413EE15234E2CFB16D8A /* assets */,
 			);
-			name = Spectra;
-			path = ..;
+			path = main;
 			sourceTree = "<group>";
 		};
 		C45A89DA5E92017297D1E29A /* Paint */ = {
@@ -268,7 +268,7 @@
 				FB666B550F7B9460D5B7FB12 /* Packages */,
 				D1309378F58EFB2CC6B459B0 /* Shared */,
 				3A8295E80913DD9CD24834D4 /* Spectra */,
-				C263B2F1E28E4F12F4A14E53 /* Spectra */,
+				9F39D432D9A9798ADF26D966 /* Spectra-gate */,
 				62E5B1C16BB7B8876AD095B6 /* SpectraBroadcast */,
 				DD5F659EAE7458C6B06431F2 /* Products */,
 			);
@@ -309,6 +309,7 @@
 			buildPhases = (
 				10EBE85AA9984C829C2B95DA /* Sources */,
 				51AF3B2A45E2B3754899BDA2 /* Stem model */,
+				75A6422EFAFF59080C6D44B0 /* SpectraGate model */,
 				6AE36DAD9B087AA9882CC4C6 /* Resources */,
 				9C72A3271EA778453D694B12 /* Frameworks */,
 				F18A2C646B073861A88A2CB1 /* Embed Foundation Extensions */,
@@ -382,8 +383,8 @@
 			files = (
 				39FA2C732D0A1A4D021F02B5 /* Assets.xcassets in Resources */,
 				F2389375F0D87E5A821D5788 /* PrivacyInfo.xcprivacy in Resources */,
-				899F9F5E816F8358B1F8385D /* licenses in Resources */,
-				C4AB0C6A0A4D14D6BA383124 /* synth-split.onnx in Resources */,
+				4A540C31047AD85239A8D2B8 /* licenses in Resources */,
+				237C78390FC866CCACCFF377 /* synth-split.onnx in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -408,6 +409,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$SRCROOT/tools/stem-model.sh\"";
+		};
+		75A6422EFAFF59080C6D44B0 /* SpectraGate model */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "SpectraGate model";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/tools/spectragate-model.sh\"";
 		};
 /* End PBXShellScriptBuildPhase section */
 

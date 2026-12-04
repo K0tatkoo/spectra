@@ -44,6 +44,9 @@ targets:
       - name: Stem model
         script: '"$SRCROOT/tools/stem-model.sh"'
         basedOnDependencyAnalysis: false
+      - name: SpectraGate model
+        script: '"$SRCROOT/tools/spectragate-model.sh"'
+        basedOnDependencyAnalysis: false
     entitlements:
       path: Spectra/Spectra.entitlements
       properties:
@@ -92,7 +95,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         SWIFT_OBJC_BRIDGING_HEADER: Shared/SpectraShared.h
-        # The stem-model phase reads the Gradle cache in the home folder.
+        # The stem-model phases read the Gradle cache and ~/stems-models in the home folder.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
 
   SpectraBroadcast:

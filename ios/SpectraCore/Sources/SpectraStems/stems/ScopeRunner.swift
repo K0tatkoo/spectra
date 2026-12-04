@@ -84,6 +84,37 @@ public final class ScopeRunner: @unchecked Sendable {
     private var splitter: SynthSplitter?
     private var splitError: String?
 
+    // ---- stems from a file separated ahead (SpectraGate) -----------------------
+
+    private struct FileSource {
+        let stems: GateFileStems
+        let playhead: @Sendable () -> Int64
+    }
+    private let fileBox = Mutex<FileSource?>(nil)
+    /// The rings the file's lanes are copied into at the player's position, by `Stem.ordinal`: the same
+    /// shape the live separator writes, so the locks read them the same way.
+    private let fileRaw = Stem.allCases.map { _ in HistoryRing(capacity: StemSeparator.history) }
+    private let filePitched = Stem.allCases.map { _ in HistoryRing(capacity: StemSeparator.history) }
+    private var fileFilters = Stem.allCases.map { StemSeparator.pitchFilter($0) }
+    /// The 44.1 kHz file frame the rings have reached; nil until the first block.
+    private var filePos: Int64?
+    private var fileClean: Int64 = 0
+    private var fileScratch = [Float](repeating: 0, count: 16_384)
+    private var fileLow = [Float](repeating: 0, count: 16_384)
+    /// Whether the lanes showed the file's stems last frame.
+    private var fileShowing = false
+
+    /// Gives the Stems page a file separated ahead of the playhead, or takes it away (nil). `playhead`
+    /// reports where the player is, in 44.1 kHz frames of the file. Used while Settings choose SpectraGate.
+    public func attachFile(_ stems: GateFileStems?, playhead: @escaping @Sendable () -> Int64) {
+        let old = fileBox.withLock { box -> FileSource? in
+            let o = box
+            box = stems.map { FileSource(stems: $0, playhead: playhead) }
+            return o
+        }
+        if let old, old.stems !== stems { old.stems.stop() }
+    }
+
     /// One lock per stem, by `Stem.ordinal`.
     private let stemLocks = Stem.allCases.map { ScopeLock(sampleRate: StemSeparator.sampleRate, spec: ScopeRunner.specFor($0)) }
     private var laneRaw = [Float](repeating: 0, count: ScopeRunner.laneHistory)
@@ -177,8 +208,9 @@ public final class ScopeRunner: @unchecked Sendable {
         let dt = sinceScopeMs
         sinceScopeMs = 0
 
-        let lanes = wants.stems ? stemLanes(s, dt) : []
-        let info = wants.stems ? stemsInfo() : nil
+        let fileGate = wants.stems && fileShowing ? fileBox.withLock({ $0 })?.stems : nil
+        let lanes = wants.stems ? (fileGate != nil ? fileLanes(s, dt) : stemLanes(s, dt)) : []
+        let info = wants.stems ? (fileGate.map { fileInfo($0) } ?? stemsInfo()) : nil
         var hold: ScopeTrace? = nil
         if wants.hold && mixRing.written > 0 {
             let end = min(mixRing.written, holdLpRing.written)
@@ -221,6 +253,21 @@ public final class ScopeRunner: @unchecked Sendable {
 
     private func feedStems(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, _ frames: Int,
                            _ wanted: Bool, _ s: Settings, _ blockMs: Float) {
+        let file = s.stemEngine == .gate ? fileBox.withLock({ $0 }) : nil
+        file?.stems.setActive(wanted)
+        if !wanted || file == nil { fileBox.withLock { $0 }?.stems.setActive(false) }
+        if wanted, let file {
+            // The file's own stems: the live model has nothing to do.
+            if let sep = separator {
+                stopSplitter()
+                sep.stop()
+                separator = nil
+            }
+            stemsIdleMs = 0
+            feedFile(file)
+            return
+        }
+        if fileShowing { fileShowing = false; filePos = nil }
         if !wanted {
             guard let sep = separator else { return }
             stemsIdleMs += blockMs
@@ -269,6 +316,91 @@ public final class ScopeRunner: @unchecked Sendable {
             }
         }
         sep.push(left: rsL, right: rsR, frames: out)
+    }
+
+    /// Copies the file's stems for the stretch the player has just played into the lane rings. A jump in
+    /// the player's position (a seek, a loop) starts the rings afresh from there; a stretch not separated
+    /// yet goes in as silence, and the lanes count as clean again once real stems follow.
+    private func feedFile(_ file: FileSource) {
+        let gate = file.stems
+        if case .idle = gate.status { gate.start() }
+        let p = file.playhead()
+        gate.want(p)
+        fileShowing = true
+        let guardFrames = Int64(StemSeparator.spliceGuardFrames)
+        if filePos == nil || p < filePos! || p - filePos! > Int64(Gate.sampleRate / 2) {
+            // A seek or the first block: no lane may measure a period across the jump.
+            filePos = max(0, p - 2048)
+            fileFilters = Stem.allCases.map { StemSeparator.pitchFilter($0) }
+            fileClean = fileRaw[0].written + guardFrames
+        }
+        let count = Int(min(Int64(fileScratch.count), p - filePos!))
+        if count <= 0 { return }
+        let from = filePos!
+        var allReady = true
+        for stem in Gate.stems {
+            let o = stem.ordinal
+            let ok = fileScratch.withUnsafeMutableBufferPointer { gate.read(stem, from: from, count: count, into: $0.baseAddress!) }
+            if !ok {
+                allReady = false
+                for i in 0..<count { fileScratch[i] = 0 }
+            }
+            fileRaw[o].write(fileScratch, offset: 0, count: count)
+            let chain = fileFilters[o]
+            for i in 0..<count {
+                var v = Double(fileScratch[i])
+                for f in chain { v = f.process(v) }
+                fileLow[i] = Float(v)
+            }
+            filePitched[o].write(fileLow, offset: 0, count: count)
+        }
+        if !allReady { fileClean = fileRaw[0].written + guardFrames }
+        filePos = from + Int64(count)
+    }
+
+    private func fileLanes(_ s: Settings, _ dt: Float) -> [StemLane] {
+        ScopeRunner.lanesFor(synth: true).map { stem in
+            let raw = fileRaw[stem.ordinal], low = filePitched[stem.ordinal]
+            let lock = stemLocks[stem.ordinal]
+            let held = s.holdsStill(stem)
+            if held != laneHeld[stem.ordinal] || raw !== laneSource[stem.ordinal] {
+                lock.reset()
+                laneHeld[stem.ordinal] = held
+                laneSource[stem.ordinal] = raw
+            }
+            var trace: ScopeTrace? = nil
+            if held {
+                let end = min(raw.written, low.written)
+                if end > 0 && raw.read(end: end, into: &laneRaw, count: ScopeRunner.laneHistory) &&
+                    low.read(end: end, into: &lanePitched, count: ScopeRunner.laneHistory) {
+                    trace = lock.analyze(laneRaw, lanePitched, end: end, windowMs: s.scopeWindowMs,
+                                         cleanMs: s.scopeCleanMs, points: ScopeRunner.points, dtMs: dt, validFrom: fileClean)
+                }
+            } else {
+                let end = raw.written
+                if end > 0 && raw.read(end: end, into: &laneFree, count: ScopeRunner.freeHistory) {
+                    trace = lock.freeRunning(laneFree, windowMs: s.scopeWindowMs, points: ScopeRunner.points, dtMs: dt)
+                }
+            }
+            // SpectraGate's "other" is everything played that is not a synth: the owner's "instruments".
+            return StemLane(name: stem == .other ? "Instruments" : stem.label,
+                            trace: trace ?? ScopeTrace.quiet(points: ScopeRunner.points, windowMs: s.scopeWindowMs, levelDb: -120),
+                            slot: stem.ordinal)
+        }
+    }
+
+    private func fileInfo(_ gate: GateFileStems) -> StemsInfo {
+        switch gate.status {
+        case let .running(done, speed, _):
+            let ready = gate.isReady(at: filePos ?? 0)
+            return StemsInfo(state: .running, message: nil, load: speed > 0 ? 1 / speed : 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: done, speed: speed, ready: ready))
+        case let .failed(message):
+            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0)
+        default:
+            return StemsInfo(state: .loading, message: nil, load: 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: 0, speed: 0, ready: false))
+        }
     }
 
     /// Starts the synth splitter behind a running separator when the build has
@@ -394,6 +526,10 @@ public final class ScopeRunner: @unchecked Sendable {
         stopSplitter()
         separator?.stop()
         separator = nil
+        fileBox.withLock { $0 }?.stems.stop()
+        fileBox.withLock { $0 = nil }
+        fileShowing = false
+        filePos = nil
         publish(nil)
         publishNes(nil)
     }

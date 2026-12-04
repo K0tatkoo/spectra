@@ -8,13 +8,16 @@ of the shared Kotlin engine, checked against it.
 ios/
 ├─ SpectraCore/      Swift package: the engine. Builds and tests on the Mac, no simulator.
 │  ├─ Sources/SpectraCore    dsp/, dsp/nes, audio/, paint/, settings/: same files as the Kotlin
-│  ├─ Sources/SpectraStems   stems/: the stem separator and synth splitter, on ONNX Runtime
+│  ├─ Sources/SpectraStems   stems/: the stem separator and synth splitter, on ONNX Runtime;
+│  │                         gate/: SpectraGate over a playing file, separated ahead of the playhead
 │  └─ Tests/                 every class against the Kotlin engine's own results (fixtures)
 ├─ Spectra/          the app: capture, the analysis loop, the SwiftUI pages and painters
 ├─ SpectraBroadcast/ the screen-broadcast extension: iOS's only route to other apps' sound
 ├─ Shared/           the App Group ring the extension and the app share
 ├─ Vendor/onnxruntime/ ONNX Runtime 1.24.2 for the stems, kept here: Microsoft's package went away
-├─ tools/            the app icon (from tools/launcher-icon.py) and the stem-model build phase
+├─ tools/            the app icon (from tools/launcher-icon.py), the stem-model build phase, and
+│                     spectragate-model.sh: SpectraGate (Spectra's own stem model) from ~/stems-models
+│                     into the bundle; not in git (the model is not public)
 ├─ project.yml       XcodeGen: `cd ios && xcodegen` regenerates Spectra.xcodeproj
 └─ PORTING.md        the rules that keep the Swift engine and the Kotlin one in step
 ```

@@ -14,14 +14,34 @@ public struct StemsInfo: Sendable {
     public let msPerHop: Float
     /// The synth splitter behind the stem model, when there is one.
     public let synth: SynthInfo?
+    /// A file separated ahead of the playhead (SpectraGate), when that is what the lanes show.
+    public let file: FileStemsInfo?
 
-    public init(state: StemsState, message: String?, load: Float, skips: Int, msPerHop: Float, synth: SynthInfo? = nil) {
+    public init(state: StemsState, message: String?, load: Float, skips: Int, msPerHop: Float, synth: SynthInfo? = nil,
+                file: FileStemsInfo? = nil) {
         self.state = state
         self.message = message
         self.load = load
         self.skips = skips
         self.msPerHop = msPerHop
         self.synth = synth
+        self.file = file
+    }
+}
+
+/// SpectraGate's progress over the playing file: its name, the share of the song separated, its speed
+/// (seconds of music per second of work), and whether the moment under the playhead is ready.
+public struct FileStemsInfo: Sendable {
+    public let model: String
+    public let done: Float
+    public let speed: Float
+    public let ready: Bool
+
+    public init(model: String, done: Float, speed: Float, ready: Bool) {
+        self.model = model
+        self.done = done
+        self.speed = speed
+        self.ready = ready
     }
 }
 

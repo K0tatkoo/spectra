@@ -87,6 +87,11 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
 
     var isPlaying: Bool { state.withLock { $0.playing } }
 
+    /// Where the player is, in 44.1 kHz frames of the file: what SpectraGate's stems are indexed by.
+    var playheadAt44k: Int64 {
+        Int64((Double(currentFrame) * 44_100 / file.processingFormat.sampleRate).rounded())
+    }
+
     private var tapUnit: TapUnit? { tap.auAudioUnit as? TapUnit }
 
     func start() throws {
