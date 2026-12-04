@@ -593,14 +593,27 @@ final class VizPainter {
             drawWrappedText(ctx, area, message, bad: info?.state == .failed)
             return
         }
+        // Which model is separating, said where it cannot be missed.
+        let headerH: CGFloat = info == nil ? 0 : 24
+        if let info { drawStemsHeader(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: headerH), info) }
         let footerH: CGFloat = info == nil ? 0 : 16
-        let body = CGRect(x: area.minX, y: area.minY, width: area.width, height: area.height - footerH)
+        let body = CGRect(x: area.minX, y: area.minY + headerH, width: area.width, height: area.height - footerH - headerH)
         let gap: CGFloat = 8
         let laneH = (body.height - gap * CGFloat(lanes.count - 1)) / CGFloat(lanes.count)
+        // Real loudness: each lane's height follows its level against the loudest lane, and the readout says how
+        // far under the whole mix it sits (the lanes sum to the mix; their powers, near enough, too). Every lane
+        // scaled to full height made faint leftovers look as big as the kick.
+        let levels = lanes.map { Double($0.trace.levelDb) }
+        let topDb = levels.max() ?? 0
+        let mixDb = 10 * log10(max(levels.reduce(0) { $0 + pow(10, $1 / 10) }, 1e-12))
         var y = body.minY
         for (i, lane) in lanes.enumerated() {
             let r = CGRect(x: body.minX, y: y, width: body.width, height: laneH)
-            drawScopeLane(ctx, r, lane.name, lane.trace, laneColor(lane.slot))
+            let db = Double(lane.trace.levelDb)
+            let amp: Float = s.stemTrueLevel ? Float(pow(10, (db - topDb) / 20)) : 1
+            let under = Int((db - mixDb).rounded())
+            let level = lane.trace.mode == .quiet ? nil : "\(under == 0 ? 0 : under) dB"
+            drawScopeLane(ctx, r, lane.name, lane.trace, laneColor(lane.slot), amplitude: amp, level: level)
             if i < lanes.count - 1 {
                 var sep = Path()
                 sep.move(to: CGPoint(x: r.minX, y: r.maxY + gap / 2))
@@ -625,16 +638,36 @@ final class VizPainter {
         }
     }
 
+    /// The model badge over the lanes: SpectraGate (a file, separated ahead) or the live StemgenRT, and how far it is.
+    private func drawStemsHeader(_ ctx: GraphicsContext, _ r: CGRect, _ info: StemsInfo) {
+        let name: String, status: String, color: UInt32
+        if let file = info.file {
+            name = file.model
+            if info.state == .failed { status = "failed" }
+            else if file.speed == 0 && file.done == 0 { status = "loading the song…" }
+            else if !file.ready { status = "separating ahead…" }
+            else if file.done >= 1 { status = "whole song separated" }
+            else { status = "\(Int(file.done * 100)) % of the song separated" }
+            color = palette.accent
+        } else {
+            name = "StemgenRT · live"
+            status = info.state == .failed ? "failed" : "the old live model"
+            color = palette.textDim
+        }
+        ctx.draw(label(name, 15, color), at: CGPoint(x: r.minX, y: r.midY - 2), anchor: .leading)
+        ctx.draw(mono(status, 10, info.state == .failed ? palette.bad : palette.textFaint), at: CGPoint(x: r.maxX, y: r.midY - 2), anchor: .trailing)
+    }
+
     private func drawStemsFooter(_ ctx: GraphicsContext, _ r: CGRect, _ info: StemsInfo, _ s: Settings) {
         if let file = info.file {
-            // SpectraGate over a file: how much of the song is separated, and how fast.
+            // SpectraGate over a file: how fast this iPhone separates it (the badge above says how far it is).
             let left: String
-            if !file.ready { left = "\(file.model) · separating ahead of the playhead…" }
-            else if file.done >= 1 { left = "\(file.model) · whole song separated on this iPhone" }
-            else { left = "\(file.model) · \(Int(file.done * 100)) % of the song separated" }
+            if info.state == .failed { left = info.message ?? "SpectraGate failed" }
+            else if !file.ready { left = "separating ahead of the playhead on this iPhone…" }
+            else { left = "separated on this iPhone, ahead of the music" }
             let right = file.speed > 0 ? String(format: "%.1f× real time", file.speed) : "loading…"
             let rightText = ctx.resolve(mono(right, 9, palette.textFaint))
-            let leftText = ctx.resolve(mono(left, 9, file.ready ? palette.textFaint : palette.warn))
+            let leftText = ctx.resolve(mono(left, 9, info.state == .failed ? palette.bad : file.ready ? palette.textFaint : palette.warn))
             ctx.draw(rightText, at: CGPoint(x: r.maxX, y: r.maxY - 2), anchor: .bottomTrailing)
             let room = r.width - rightText.measure(in: r.size).width - 10
             if leftText.measure(in: r.size).width <= room {
@@ -678,7 +711,9 @@ final class VizPainter {
 
     /// One held-still lane: centre line, the wave, and a label saying what it is
     /// locked to — the note while there is one, the hit it froze on otherwise.
-    private func drawScopeLane(_ ctx: GraphicsContext, _ r: CGRect, _ name: String, _ trace: ScopeTrace, _ color: UInt32, large: Bool = false) {
+    /// `amplitude` scales the trace (1: full height); `level`, when given, is drawn beside the name.
+    private func drawScopeLane(_ ctx: GraphicsContext, _ r: CGRect, _ name: String, _ trace: ScopeTrace, _ color: UInt32,
+                               large: Bool = false, amplitude: Float = 1, level: String? = nil) {
         guard r.height >= 4 else { return }
         let labelH: CGFloat = large ? 18 : 14
         let plot = CGRect(x: r.minX, y: r.minY + labelH, width: r.width, height: r.height - labelH)
@@ -694,14 +729,19 @@ final class VizPainter {
             var p = Path()
             for (i, v) in pts.enumerated() {
                 let pt = CGPoint(x: plot.minX + plot.width * CGFloat(i) / CGFloat(pts.count - 1),
-                                 y: plot.midY - CGFloat(coerceIn(v, -1.1, 1.1)) * half)
+                                 y: plot.midY - CGFloat(coerceIn(v * amplitude, -1.1, 1.1)) * half)
                 if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
             }
             let alpha: Float = trace.stale ? 0.45 : (trace.mode == .free ? 0.7 : 1)
             ctx.stroke(p, with: .color(c(color, alpha)), style: StrokeStyle(lineWidth: large ? 1.8 : 1.5, lineCap: .round, lineJoin: .round))
         }
 
-        ctx.draw(label(name, large ? 14 : 11, trace.mode == .quiet ? palette.textFaint : color), at: CGPoint(x: r.minX, y: r.minY), anchor: .topLeading)
+        let nameText = ctx.resolve(label(name, large ? 14 : 11, trace.mode == .quiet ? palette.textFaint : color))
+        ctx.draw(nameText, at: CGPoint(x: r.minX, y: r.minY), anchor: .topLeading)
+        if let level {
+            let w = nameText.measure(in: r.size).width
+            ctx.draw(mono(level, large ? 12 : 10, palette.textDim), at: CGPoint(x: r.minX + w + 8, y: r.minY + 1), anchor: .topLeading)
+        }
         let right: String = switch trace.mode {
         case .pitch:
             "\(trace.note) · " + (trace.hz >= 100 ? "\(ktRoundToInt(trace.hz))" : String(format: "%.1f", trace.hz)) + " Hz"

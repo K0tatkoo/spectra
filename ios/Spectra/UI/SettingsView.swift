@@ -153,6 +153,7 @@ struct SettingsView: View {
                     Picker("Model for files", selection: $model.settings.stemEngine) {
                         ForEach(StemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Toggle("Lanes at their real loudness", isOn: $model.settings.stemTrueLevel)
                     Toggle("Synth lane", isOn: $model.settings.stemSynth)
                     Picker("Stem model threads", selection: $model.settings.stemThreads) {
                         Text("1 core").tag(1)

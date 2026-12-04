@@ -395,7 +395,8 @@ public final class ScopeRunner: @unchecked Sendable {
             return StemsInfo(state: .running, message: nil, load: speed > 0 ? 1 / speed : 0, skips: 0, msPerHop: 0,
                              file: FileStemsInfo(model: Gate.name, done: done, speed: speed, ready: ready))
         case let .failed(message):
-            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0)
+            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: 0, speed: 0, ready: false))
         default:
             return StemsInfo(state: .loading, message: nil, load: 0, skips: 0, msPerHop: 0,
                              file: FileStemsInfo(model: Gate.name, done: 0, speed: 0, ready: false))

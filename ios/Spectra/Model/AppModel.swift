@@ -81,7 +81,7 @@ final class AppModel {
 
     init() {
         var s = SettingsStore().load()
-        #if DEBUG
+        #if DEBUG || targetEnvironment(simulator)
         // Screenshots on every screen size without tapping, e.g.
         // SIMCTL_CHILD_SPECTRA_PAGE=STEREO SIMCTL_CHILD_SPECTRA_SOURCE=FILE xcrun simctl launch <udid> com.n3d.spectra
         let env = ProcessInfo.processInfo.environment
@@ -90,7 +90,7 @@ final class AppModel {
         #endif
         settings = s
         showWelcome = !UserDefaults.standard.bool(forKey: Self.welcomeKey)
-        #if DEBUG
+        #if DEBUG || targetEnvironment(simulator)
         if env["SPECTRA_PAGE"] != nil { showWelcome = false }
         #endif
         tab = AppTab.of(s.page)

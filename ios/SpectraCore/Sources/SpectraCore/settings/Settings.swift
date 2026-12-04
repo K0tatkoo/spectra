@@ -323,6 +323,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Which model separates a playing file: Spectra's own SpectraGate (ahead of the playhead) or the live
     /// StemgenRT. Mic and other-apps input always use the live one. iOS only for now.
     public var stemEngine: StemEngine = .gate
+    /// Draw each Stems lane at its real loudness (against the loudest lane), with its level under the mix beside
+    /// its name, rather than every lane scaled to full height. Off, a faint leftover looks as big as the kick.
+    public var stemTrueLevel: Bool = true
     public var nesRegion: Nes2A03.Region = .ntsc
 
     // ---- oscilloscope ----------------------------------------------------

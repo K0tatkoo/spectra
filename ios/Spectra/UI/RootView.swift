@@ -26,7 +26,7 @@ struct RootView: View {
             if case .success(let url) = result { model.importFile(url) }
         }
         .onChange(of: phase, initial: true) { _, now in model.setActive(now == .active) }
-        #if DEBUG
+        #if DEBUG || targetEnvironment(simulator)
         // SIMCTL_CHILD_SPECTRA_PLAY=1: press play by itself, for screenshots.
         .task {
             guard ProcessInfo.processInfo.environment["SPECTRA_PLAY"] != nil else { return }
