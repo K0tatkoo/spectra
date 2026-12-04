@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--seconds", type=float, help="seconds of audio from the start (default: all)")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for a GPU")
+    ap.add_argument("--subtype", default="FLOAT", help="FLOAT (32-bit), or PCM_16: half the size, for listening")
     args = ap.parse_args()
     torch.set_num_threads(args.threads)
     torch.set_flush_denormal(True)
@@ -52,9 +53,9 @@ def main():
         stems = separate(net, torch.from_numpy(x), chunk_s=chunk).numpy()
         d = args.out / song.stem
         d.mkdir(parents=True, exist_ok=True)
-        sf.write(d / "mix.wav", x.T, RATE, subtype="FLOAT")
+        sf.write(d / "mix.wav", x.T, RATE, subtype=args.subtype)
         for name, s in zip(STEMS, stems):
-            sf.write(d / f"{name}.wav", s.T, RATE, subtype="FLOAT")
+            sf.write(d / f"{name}.wav", s.T, RATE, subtype=args.subtype)
         secs = x.shape[1] / RATE
         print(f"{song.name}: {secs:.0f} s of music in {time.time() - t0:.0f} s -> {d}", flush=True)
 

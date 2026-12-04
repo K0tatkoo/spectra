@@ -147,6 +147,11 @@ def main():
     ap.add_argument("--init", type=Path,
                     help="start a new run from these weights (a best.pt or checkpoint.pt), with a fresh optimiser "
                          "and schedule: v7 on starts from v6 (the owner's rule, 2026-11-29)")
+    ap.add_argument("--causal", action="store_true",
+                    help="the live model: attention along time sees only the past (ModelConfig.causal); with --init "
+                         "from a non-causal model, its weights are the start and only the mask is new")
+    ap.add_argument("--context", type=int, default=0,
+                    help="with --causal: frames of the past each frame may attend to (256 = 2.97 s); 0 = all of the chunk")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for the GPU (measured: 49x the server's CPUs)")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--bench-steps", type=int, default=5)
@@ -170,6 +175,8 @@ def main():
     if not ckpt and args.init:
         init = torch.load(args.init, map_location="cpu", weights_only=False)
     cfg = ModelConfig(**ckpt["config"]) if ckpt else ModelConfig(**init["config"]) if init else ModelConfig.preset(args.preset)
+    if args.causal and not ckpt:  # a resumed run keeps its own config
+        cfg = dataclasses.replace(cfg, causal=True, context=args.context)
     dev = torch.device(args.device)
     if dev.type == "cuda":  # TF32 matrix maths on the GPU's tensor cores: same results to ~3 digits
         torch.backends.cuda.matmul.allow_tf32 = True
