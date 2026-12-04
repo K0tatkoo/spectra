@@ -1753,6 +1753,40 @@ v9 final with a synth guard, and only v10's targeted changes:
   and logs the guard loss (0.06–0.12) without skipping a step, at 0.73 s a
   step.
 
+**v11 result (2026-12-04).** It started at 23:00. At 05:18, at step 30,300,
+Windows Update restarted the desktop (MoUsoCoreWorker, "Service pack
+(Planned)", installing Windows 11 26H2). The task ended there (result
+267014). The owner said to resume: `Start-ScheduledTask` at 09:47 went on
+from the 05:14 checkpoint (step 30,000). Training ended at 10:50, renders at
+11:05, and everything was measured by 11:20.
+- *The guard held.* `guard_synth_sdr` (the synth's distance from v9 final's
+  on the held-out set) stayed at 20–26 dB, and the guard loss at 0.05–0.12.
+  The pick chose step 9,000, but every validation sits within 0.3 of the
+  others.
+- *On the 24 songs, v11 final is v9 final, nearly to the number:*
+
+  | | v9 final | v10 | v11 final |
+  |---|---|---|---|
+  | synth, where the app's synth plays | 45 % | 39 % | 45 % |
+  | synth > 6 dB under | 19 % | 27 % | 20 % |
+  | hats in drums | 47 % | 55 % | 46 % |
+  | bass dims | 1.7 % | 2.4 % | 1.8 % |
+  | "other" vs the mix | -22.4 dB | -16.2 dB | -22.5 dB |
+
+  In The Cold after the drop (1:45–2:05) is 88–99 % synth (v9 final the same,
+  v10 41–77 %). The guard did what it was for.
+- *The targeted changes moved the two songs only a little:*
+  - One Chance: vocals' part 56 % (v9 final 51 %, the app 71 %); flips 17.5 a
+    minute (v9 final 20.3, the app 10.1). The verse at 2:00–2:15 is as in v9
+    final: vocals 5–18 %, synth 29–71 %.
+  - The Doo Bop Song's horn (1:30–1:45): vocals 17–34 % (v9 final 33–47 %).
+    "Other" takes 5–18 %, and the bass lane 6–22 %. 4:20–4:45 is as in v9
+    final.
+
+Reading: with the synth held, v11 learned only a small part of the new
+material in 35,000 steps. The guard is the safe way to train further from
+v9 final.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
