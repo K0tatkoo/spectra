@@ -10,7 +10,9 @@ are StemgenRT's drums and bass, the splitter's synth, and vocals and other with 
 out; `hs-last` is the splitter the app ships (fourth-hardstyle, last checkpoint).
 
 --ours and --app repeat in pairs (the first --ours with the first --app, ...), so one page can hold
-the hardstyle set and other test songs; songs keep the order of the pairs.
+the hardstyle set and other test songs; songs keep the order of the pairs. --ref in place of --app
+compares against another model's separate.py output (e.g. the base checkpoint) and labels it
+--ref-label on the page.
 
 Writes <out>/<song>/{mix,app_<lane>,v0_<lane>}.mp3 and <out>/index.html: per song, pick a lane
 and flip between the two at the same moment. Lanes are mono on both sides (the app's are), and
@@ -60,22 +62,29 @@ def write(path: Path, x: np.ndarray, fmt: str) -> None:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--ours", required=True, type=Path, action="append", help="repeatable, paired with --app")
-    ap.add_argument("--app", required=True, type=Path, action="append")
+    ap.add_argument("--ours", required=True, type=Path, action="append", help="repeatable, paired with --app or --ref")
+    ap.add_argument("--app", type=Path, action="append", default=[])
+    ap.add_argument("--ref", type=Path, action="append", default=[],
+                    help="instead of --app: another model's tools/separate.py output to compare against (repeatable, "
+                         "paired with --ours), e.g. the base checkpoint's renders")
+    ap.add_argument("--ref-label", default="reference", help="what to call the --ref model on the page")
     ap.add_argument("--splitter", default="hs-last")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--label", default="v0", help="what to call our model on the page")
     args = ap.parse_args()
     fmt = "mp3" if "MP3" in sf.available_formats() else "flac"
     args.out.mkdir(parents=True, exist_ok=True)
-    if len(args.ours) != len(args.app):
-        raise SystemExit("--ours and --app come in pairs")
+    others = args.ref or args.app
+    if bool(args.ref) == bool(args.app) or len(args.ours) != len(others):
+        raise SystemExit("--ours comes in pairs with either --app or --ref")
     songs = []
-    pairs = [(d, app_root) for ours_root, app_root in zip(args.ours, args.app)
+    pairs = [(d, root) for ours_root, root in zip(args.ours, others)
              for d in sorted(p for p in ours_root.iterdir() if (p / "mix.wav").exists())]
-    for d, app_root in pairs:
-        app_dir = app_root / safe(d.name)
-        app = app_files(app_dir, args.splitter)
+    for d, root in pairs:
+        if args.ref:  # another model's lanes, under the same song folder name
+            app = {lane: root / d.name / f"{lane}.wav" for lane in LANES}
+        else:
+            app = app_files(root / safe(d.name), args.splitter)
         missing = [str(p) for p in app.values() if not p.exists()]
         if missing:
             print(f"skip {d.name}: no app render ({missing[0]})")
@@ -95,14 +104,22 @@ def main():
             write(o / f"v0_{lane}.{fmt}", ours[lane][:n] * gain, fmt)
         songs.append({"title": d.name, "dir": o.name, "seconds": round(n / RATE, 1)})
         print(f"{d.name}: {n / RATE:.0f} s, gain {20 * np.log10(gain):.1f} dB", flush=True)
-    (args.out / "index.html").write_text(page(songs, fmt, args.label, args.splitter), encoding="utf-8")
+    (args.out / "index.html").write_text(page(songs, fmt, args.label, args.splitter, args.ref_label if args.ref else None),
+                                         encoding="utf-8")
     print(f"{len(songs)} songs -> {args.out / 'index.html'}")
 
 
-def page(songs: list[dict], fmt: str, label: str, splitter: str) -> str:
+def page(songs: list[dict], fmt: str, label: str, splitter: str, ref: str | None = None) -> str:
     data = json.dumps({"songs": songs, "ext": fmt, "lanes": list(LANES)})
-    return TEMPLATE.replace("__DATA__", data).replace("__LABEL__", html.escape(label)).replace(
-        "__SPLITTER__", html.escape(splitter))
+    if ref:  # the reference side is another model, not the app
+        what = f"<b>{html.escape(ref)}</b> = the earlier model. <b>{html.escape(label)}</b> = the new one."
+        heading, button = f"{html.escape(ref)} vs {html.escape(label)}", html.escape(ref)
+    else:
+        what = (f"<b>App today</b> = StemgenRT + the shipped synth splitter ({html.escape(splitter)}). "
+                f"<b>{html.escape(label)}</b> = the own clean-data model.")
+        heading, button = f"the app today vs {html.escape(label)}", "App today"
+    return (TEMPLATE.replace("__DATA__", data).replace("__HEADING__", heading).replace("__WHAT__", what)
+            .replace("__REFBUTTON__", button).replace("__LABEL__", html.escape(label)))
 
 
 TEMPLATE = """<!doctype html>
@@ -142,10 +159,9 @@ input[type=range] { width: 100%; margin: 10px 0 0; accent-color: var(--accent); 
 </head>
 <body>
 <main>
-<h1>Stems: the app today vs __LABEL__</h1>
-<p class="lede">Each lane, flipped at the same moment. <b>App today</b> = StemgenRT + the shipped synth splitter
-(__SPLITTER__). <b>__LABEL__</b> = the own clean-data model. Mono, same gain on both sides of a song.
-Keys: <kbd>space</kbd> play/pause, <kbd>1</kbd>&ndash;<kbd>6</kbd> mix and lanes, <kbd>x</kbd> flip app / __LABEL__,
+<h1>Stems: __HEADING__</h1>
+<p class="lede">Each lane, flipped at the same moment. __WHAT__ Mono, same gain on both sides of a song.
+Keys: <kbd>space</kbd> play/pause, <kbd>1</kbd>&ndash;<kbd>6</kbd> mix and lanes, <kbd>x</kbd> flip __REFBUTTON__ / __LABEL__,
 <kbd>&larr;</kbd><kbd>&rarr;</kbd> 5 s.</p>
 <div id="songs"></div>
 </main>
@@ -200,7 +216,7 @@ D.songs.forEach(s => {
   card.innerHTML = `<div class="head"><button class="play" aria-label="Play or pause">\\u25b6</button>
     <div class="title"></div><div class="time">0:00 / ${fmt(s.seconds)}</div></div>
     <div class="row"><span class="lanes"></span><span class="ver row" style="margin-top:0">
-      <button data-ver="app">App today</button><button data-ver="v0" class="b">__LABEL__</button></span></div>
+      <button data-ver="app">__REFBUTTON__</button><button data-ver="v0" class="b">__LABEL__</button></span></div>
     <input type="range" min="0" max="${s.seconds}" step="0.1" value="0" aria-label="Position">`;
   card.querySelector(".title").textContent = s.title;
   const lanes = card.querySelector(".lanes");

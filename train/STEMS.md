@@ -1787,6 +1787,13 @@ Reading: with the synth held, v11 learned only a small part of the new
 material in 35,000 steps. The guard is the safe way to train further from
 v9 final.
 
+**v11 by ear (the owner, 2026-12-04): worse than v9 final. v9 final stays
+the model and the base.** The owner asked to compare new runs against v9
+final rather than the app. `tools/compare_listen.py --ref <dir> --ref-label
+<name>` now builds a model-vs-model page from two `separate.py` outputs. The
+first is `C:\stems-listen\listen-v9f-vs-v11f`, launch entry
+`stems-listen-v9f-vs-v11f`.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
