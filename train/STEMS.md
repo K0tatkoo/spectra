@@ -1799,6 +1799,84 @@ against v9 final rather than the app. `tools/compare_listen.py --ref <dir> --ref
 first is `C:\stems-listen\listen-v9f-vs-v11f`, launch entry
 `stems-listen-v9f-vs-v11f`.
 
+**SpectraGateV11: v11 is the base, and it is in the iPhone app (the owner,
+2026-12-04).** The owner made v11 final the base checkpoint, named it
+SpectraGateV11, and asked for it in the app for practical tests on their
+iPhone.
+- *Saved:* `C:\stems-runs\v11f\best.pt` and `D:\stems-clean\runs\v11f\best.pt`
+  (SHA-256 55b5d686…), with a copy on the Mac.
+- *Export* (`tools/export_spectragate.py`). Only the network goes to ONNX:
+  features (1, 345, 1025, 2, 2) in, complex masks (1, 5, 2, 1025, 345, 2)
+  out. ONNX has no inverse STFT.
+  - The rotary positions and RMSNorm are rewritten as real arithmetic on the
+    same weights, at opset 17.
+  - Checked against the model on a made-up hardstyle chunk: 136 dB SDR (max
+    difference 3e-7).
+  - The script also writes the contract (`SpectraGateV11.json`) and a fixture
+    for the apps' tests.
+  - `SpectraGateV11.onnx` is 42.6 MB (SHA-256 24f6cc90…). Neither it nor the
+    fixture goes in git: the repository is public.
+- *In the app* (spectra `feature/spectragate-ios`, from main, which has the
+  vendored ONNX Runtime). On the Stems page, a playing file is separated by
+  SpectraGate ahead of the playhead:
+  - `GateFileStems` decodes the file to 44.1 kHz once.
+  - It separates 4 s chunks every 3 s, crossfaded as `separate.py` does,
+    starting from the playhead, so a seek is answered from where it lands.
+  - It keeps each stem as mono Float16 (about 106 MB for 4 minutes).
+  - `GateSession` runs the STFT, the network, mixture consistency and the
+    inverse STFT.
+  - `ScopeRunner` fills the lanes' rings from it at the player's own
+    position. "Other" shows as "Instruments".
+  - Mic and other-apps input keep StemgenRT.
+  - Settings has "Model for files".
+  - A build phase copies the model from `~/stems-models` (pinned SHA-256).
+- *Measured:*
+  - The Swift pipeline matches the trained model to 86–121 dB per stem on
+    the fixture.
+  - A whole file's five stems sum back to the mix (worst 2.4e-4 at peak 0.57).
+  - Release on the Mac: 0.69 s per 4 s chunk, a file at 4.3× real time with
+    4 threads.
+  - It ran in the simulator: lanes, "Instruments", and the footer with
+    progress and speed.
+  - Installed on the owner's iPhone 17 Pro Max, over the local network. The
+    phone's own speed shows in the Stems footer.
+
+**How separation quality is measured.** Industry and research use the same
+numbers:
+- *SDR* (signal-to-distortion ratio, dB): how much of a separated stem is the
+  true stem, against everything wrong in it: leakage from other stems,
+  artefacts and distortion together. Every +3 dB halves the error's energy.
+  The headline number of the field is the mean SDR over the stems on
+  MUSDB18-HQ (150 songs: vocals, drums, bass, other), computed with BSS Eval
+  v4 (`museval`). The MDX/SDX challenges use a whole-track variant (cSDR).
+- *SIR, SAR, ISR*: BSS Eval's split of the error into interference (leakage),
+  artefacts, and spatial image.
+- *SI-SDR*: SDR that ignores a stem's overall gain.
+- *Listening tests* (MUSHRA-style), because SDR does not hear everything: the
+  owner's by-ear verdicts are this.
+- Published MUSDB18-HQ results, roughly:
+  - Open-Unmix about 5.3 dB;
+  - Demucs v3 about 7.7 dB;
+  - HT Demucs (v4) about 9.0 dB;
+  - BS-RoFormer about 9.8 dB on MUSDB18 alone, and up to about 12 dB with
+    extra training data;
+  - live StemgenRT about 4.5 dB.
+
+SpectraGateV11 on its own held-out sets (made by the mixer; not the owner's
+songs):
+
+| Held-out set | vocals | synth | other | bass | drums | mean |
+|---|---|---|---|---|---|---|
+| made-up and catalog mixes (32 × 6 s) | 7.1 | 7.6 | 3.8 | 14.1 | 8.7 | 8.3 |
+| made-up hardstyle songs alone | | | | | | 9.8 |
+| real ccMixter songs as their producers mixed them (24 windows of 6 songs, no vocals) | | 3.1 | 7.2 | 8.2 | 1.8 | 5.1 |
+
+None of this is comparable with MUSDB18. Those sets are ours, partly made
+up, have five lanes, and none of their songs is a released commercial mix.
+A comparable number needs SpectraGate run on MUSDB18-HQ's test songs, with
+synth and "other" merged into "other". MUSDB18 is licensed for non-commercial
+research, so whether to use it, even only to measure, is the owner's call.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
