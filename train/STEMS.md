@@ -1931,6 +1931,72 @@ Reading:
   new checkpoint is benchmarked by running `bench_musdb.py` `separate` and
   then `score` again.
 
+**live1: the first live model (the owner's go 2026-12-04, "lets train the live
+model": the desktop is free all weekend).** SpectraGateV11 looks 4 s both ways,
+so in the app it only runs on files. The mic and other apps' sound still run
+StemgenRT, which the owner found poor in a test on the iPhone.
+- *What changes* (`ModelConfig.causal`, `context`):
+  - It is the same network, started from SpectraGateV11's weights.
+  - Its time attention gets a mask: frame i sees frames i − 255 … i (2.97 s).
+  - The band attention, within one frame, is unchanged.
+- *Latency:*
+  - A frame centred on sample t·512 needs the samples up to t·512 + 1023.
+  - An output sample is finished by the frames up to 1023 samples after it.
+  - So audio comes out about 2046 samples (46 ms) behind the input.
+  - Lane levels could be drawn from each frame's masked spectrum directly:
+    23 ms, the design's ~20 ms target ("The models" below).
+- *Level:* the input is divided by the standard deviation of the last 4 s
+  received. The encoder's RMSNorm normalises every band of every frame, so the
+  masks do not depend on the level (3× the level changes the output by
+  4e-7).
+- *Streaming* (`separate_streaming`) works frame by frame, as the phone would:
+  - Each layer has a key/value cache of the last 255 frames.
+  - Rotary positions count from the oldest frame kept, so they stay as small
+    as in training.
+  - `separate()` uses it for any causal model, so `separate.py`, the renders
+    and `bench_musdb.py` all hear the model as it would stream.
+  - One difference from training stays. A stream has no chunk start, so the
+    deeper layers carry more than the 4 s of past that training chunks had.
+    Whether that matters, the renders will tell.
+- *Checked* (`tools/check_live.py`, noise through SpectraGateV11's weights
+  with the mask on):
+  - Changing the music from sample p changes nothing before p − 2048
+    (2.5e-7). The same weights without the mask, as a control, change by
+    1.2e-2.
+  - The stream equals the network on a 4 s chunk (5e-7). Frame by frame
+    equals 64 frames at a time (3e-7). In float64 the two agree to 3e-14.
+  - The check found a bug: with fewer than 255 frames in the cache, the slice
+    `m − 255` was negative and wrapped around, dropping the oldest frames.
+- *Smoke test* (120 steps): 0.73 s a step, as fast as v11. The mask alone
+  takes SpectraGateV11's held-out mean from 8.3 dB to 4.8 dB, the starting
+  point the run trains back from.
+- *The run* (`tools/desktop-run-live1.cmd`, the task "Spectra stems live1",
+  started 00:37 on 2026-12-05):
+  - 200,000 steps at 2e-4 (warmup 1,000, cosine to 1e-5): ~41 h, ending
+    around Sunday 18:00.
+  - v11's mix config, vocal weights and real-song check, with the synth guard
+    (SpectraGateV11 as the teacher, weight 0.5).
+  - It restarts itself after a reboot: a boot trigger (2 min delay) and a
+    repeat every 30 min. The script exits when `train.log` says "all done" or
+    a live1 trainer is already running.
+  - Then it renders the 24 songs with best.pt and the last weights, as 16-bit
+    WAVs: C: has no room for float.
+  - It builds the pages: `listen-stems-live1f-compare` and
+    `listen-stems-live1-compare` against the app (StemgenRT, the live model
+    it would replace), and `listen-v11f-vs-live1f` (what being live costs).
+  - It measures with `drum_where`, `synth_where`, dips, bands and the four
+    timelines.
+  - Last, MUSDB18-HQ through `bench_musdb.py run`. It separates and scores
+    each song in one process with nothing written to disk, both as the
+    benchmark has it and `--relabel`'d.
+- *On the phone (not measured):*
+  - Per frame it is the same work as SpectraGateV11, 86 frames a second.
+    SpectraGateV11 runs at 2.3× real time on the iPhone with 4 threads, so
+    live1 would need very roughly 40 % of those 4 cores.
+  - Single frames make small matrix products, which run less efficiently.
+  - If it is too heavy: fewer blocks, or a narrower model distilled from
+    live1.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

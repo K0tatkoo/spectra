@@ -65,8 +65,8 @@ set TH="v11f=%OUT%\listen-stems-v11f,live1=%OUT%\listen-stems-live1,live1f=%OUT%
 %PY% tools\lane_timeline.py "Doo Bop" %TN% %APPNEW% 250,8000 > %RUN%\timeline_doo_bop.txt 2>&1
 %PY% tools\lane_timeline.py "Fight For" %TH% %APP% 250,8000 > %RUN%\timeline_fight.txt 2>&1
 echo %date% %time% measured, MUSDB18-HQ >> %RUN%\train.log
-%PY% -u tools\bench_musdb.py run --ckpt %RUN%\checkpoint.pt --musdb C:\musdb18hq --metrics %METRICS% --json %RUN%\musdb-live1f.json --workers 5 > %RUN%\musdb-live1f.txt 2>&1
-%PY% -u tools\bench_musdb.py run --ckpt %RUN%\best.pt --musdb C:\musdb18hq --metrics %METRICS% --json %RUN%\musdb-live1.json --workers 5 > %RUN%\musdb-live1.txt 2>&1
+%PY% -u tools\bench_musdb.py run --ckpt %RUN%\checkpoint.pt --musdb C:\musdb18hq --metrics %METRICS% --json %RUN%\musdb-live1f.json --workers 3 > %RUN%\musdb-live1f.txt 2>&1
+%PY% -u tools\bench_musdb.py run --ckpt %RUN%\best.pt --musdb C:\musdb18hq --metrics %METRICS% --json %RUN%\musdb-live1.json --workers 3 > %RUN%\musdb-live1.txt 2>&1
 echo %date% %time% all done >> %RUN%\train.log
 :end
 endlocal
