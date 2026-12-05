@@ -106,13 +106,20 @@ public final class ScopeRunner: @unchecked Sendable {
 
     /// Gives the Stems page a file separated ahead of the playhead, or takes it away (nil). `playhead`
     /// reports where the player is, in 44.1 kHz frames of the file. Used while Settings choose SpectraGate.
-    public func attachFile(_ stems: GateFileStems?, playhead: @escaping @Sendable () -> Int64) {
+    /// `separateNow`: start separating at once — the song was just picked, and may sit paused or play on
+    /// another page — rather than when the Stems page first shows it.
+    public func attachFile(_ stems: GateFileStems?, separateNow: Bool = false, playhead: @escaping @Sendable () -> Int64) {
         let old = fileBox.withLock { box -> FileSource? in
             let o = box
             box = stems.map { FileSource(stems: $0, playhead: playhead) }
             return o
         }
         if let old, old.stems !== stems { old.stems.stop() }
+        if separateNow, let stems {
+            stems.want(playhead())
+            stems.setActive(true)
+            stems.start()
+        }
     }
 
     /// One lock per stem, by `Stem.ordinal`.
@@ -254,8 +261,14 @@ public final class ScopeRunner: @unchecked Sendable {
     private func feedStems(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, _ frames: Int,
                            _ wanted: Bool, _ s: Settings, _ blockMs: Float) {
         let file = s.stemEngine == .gate ? fileBox.withLock({ $0 }) : nil
-        file?.stems.setActive(wanted)
-        if !wanted || file == nil { fileBox.withLock { $0 }?.stems.setActive(false) }
+        // SpectraGate works through the whole song whichever page shows, once picked: it is done once, and
+        // then the Stems page has it all. Only choosing the live model in Settings stops it.
+        if let file {
+            if case .idle = file.stems.status { file.stems.start() }
+            file.stems.setActive(true)
+        } else {
+            fileBox.withLock { $0 }?.stems.setActive(false)
+        }
         if wanted, let file {
             // The file's own stems: the live model has nothing to do.
             if let sep = separator {
@@ -385,6 +398,24 @@ public final class ScopeRunner: @unchecked Sendable {
             return StemLane(name: stem.label,
                             trace: trace ?? ScopeTrace.quiet(points: ScopeRunner.points, windowMs: s.scopeWindowMs, levelDb: -120),
                             slot: stem.ordinal)
+        }
+    }
+
+    /// SpectraGate's progress over the attached file, safe from any thread at any moment — also while the
+    /// song sits paused and no blocks come. Nil with no file, or before it starts (the live model is chosen).
+    public var fileStemsInfo: StemsInfo? {
+        guard let gate = fileBox.withLock({ $0 })?.stems else { return nil }
+        switch gate.status {
+        case .idle: return nil
+        case let .running(done, speed, ahead):
+            return StemsInfo(state: .running, message: nil, load: speed > 0 ? 1 / speed : 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: done, speed: speed, ready: ahead))
+        case let .failed(message):
+            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: 0, speed: 0, ready: false))
+        case .loading:
+            return StemsInfo(state: .loading, message: nil, load: 0, skips: 0, msPerHop: 0,
+                             file: FileStemsInfo(model: Gate.name, done: 0, speed: 0, ready: false))
         }
     }
 

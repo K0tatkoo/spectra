@@ -60,12 +60,17 @@ private struct PageStack: View {
     var body: some View {
         NavigationStack {
             PageView(page: model.page(for: tab))
-                .navigationTitle(tab.title)
+                // The Stems tab writes its own title, on the left, with the model that separates behind it.
+                .navigationTitle(tab == .stems ? "" : tab.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Settings", systemImage: "gearshape") { model.showSettings = true }
                             .keyboardShortcut(",")
+                    }
+                    if tab == .stems {
+                        ToolbarItem(placement: .topBarLeading) { StemsTitle() }
+                            .sharedBackgroundVisibility(.hidden)
                     }
                     if tab.pages.count > 1 {
                         ToolbarItem(placement: .principal) {
@@ -82,6 +87,26 @@ private struct PageStack: View {
                     }
                 }
         }
+    }
+}
+
+/// "Stems SpectraGateV11": the page's name and, behind it, the model separating what is heard — SpectraGate
+/// for a file (when chosen in Settings and in this build), the live StemgenRT otherwise.
+private struct StemsTitle: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let gate = model.settings.source == .file && model.settings.stemEngine == .gate && StemModels.hasGate
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("Stems").font(.headline)
+            Text(gate ? StemEngine.gate.label : "StemgenRT · live")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -106,6 +131,7 @@ struct PageView: View {
                     // canvas on every tick; without it the first picture stays.
                     _ = timeline.date
                     painter.palette = palette
+                    painter.fileStems = page == .stems ? model.engine.fileStemsInfo : nil
                     let reserved = PageControls.height(for: page, settings: model.settings) + 36
                     let area = CGRect(
                         x: insets.leading + 16, y: insets.top + 10,
@@ -142,7 +168,8 @@ private struct PageControls: View {
 
     static func height(for page: VizPage, settings: Settings) -> CGFloat {
         switch page {
-        case .waveform, .oscilloscope, .stems: 56
+        case .waveform: settings.waveformMode == .free ? 108 : 56
+        case .oscilloscope, .stems, .spectrum, .spectrogram: 56
         default: 0
         }
     }
@@ -150,13 +177,20 @@ private struct PageControls: View {
     var body: some View {
         @Bindable var model = model
         switch page {
+        case .spectrum:
+            SpectrumPresetMenu()
+        case .spectrogram:
+            ColorMapMenu()
         case .waveform:
-            Picker("Mode", selection: $model.settings.waveformMode) {
-                ForEach(WaveformMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            VStack(spacing: 8) {
+                if model.settings.waveformMode == .free { WaveHeightStepper() }
+                Picker("Mode", selection: $model.settings.waveformMode) {
+                    ForEach(WaveformMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(6)
+                .glassEffect(.regular, in: .capsule)
             }
-            .pickerStyle(.segmented)
-            .padding(6)
-            .glassEffect(.regular, in: .capsule)
         case .oscilloscope:
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
@@ -175,6 +209,133 @@ private struct PageControls: View {
         default:
             EmptyView()
         }
+    }
+}
+
+/// The Spectrum page's view presets, the way an analyser plug-in has them: each sets the transform size,
+/// range, slope, speed and style together. "Custom" once any of those is changed in Settings.
+private struct SpectrumPresetMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let current = SpectrumPreset.matching(model.settings)
+        Menu {
+            Section("View preset") {
+                ForEach(SpectrumPreset.allCases, id: \.self) { preset in
+                    Toggle(isOn: Binding(get: { current == preset }, set: { if $0 { preset.apply(to: &model.settings) } })) {
+                        Text(preset.label)
+                        Text(preset.blurb)
+                    }
+                }
+            }
+        } label: {
+            Label {
+                Text("View: ").foregroundStyle(.secondary) + Text(current?.short ?? "Custom")
+            } icon: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+    }
+}
+
+/// The Spectrogram page's colour presets, each shown as its own ramp.
+private struct ColorMapMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let palette = Palette.of(dark: scheme == .dark)
+        Menu {
+            Section("Spectrogram colours") {
+                ForEach(ColorMap.allCases, id: \.self) { map in
+                    Toggle(isOn: Binding(get: { model.settings.colorMap == map }, set: { if $0 { model.settings.colorMap = map } })) {
+                        Label {
+                            Text(map.label)
+                            Text(map.blurb)
+                        } icon: {
+                            Image(uiImage: Swatch.ramp(palette.colorMap(map)))
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(uiImage: Swatch.ramp(palette.colorMap(model.settings.colorMap)))
+                Text("Colours: ").foregroundStyle(.secondary) + Text(model.settings.colorMap.label)
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+    }
+}
+
+/// The free-running Waveform's height: where full scale sits in each lane, 25 % to 400 %.
+private struct WaveHeightStepper: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let steps = Settings.waveformHeights
+        let at = steps.indices.min { abs(steps[$0] - model.settings.waveformHeight) < abs(steps[$1] - model.settings.waveformHeight) } ?? 1
+        HStack(spacing: 4) {
+            Button("Smaller", systemImage: "minus") {
+                model.settings.waveformHeight = steps[max(at - 1, 0)]
+            }
+            .labelStyle(.iconOnly)
+            .disabled(at == 0)
+            Label("Height \(ktRoundToInt(steps[at] * 100)) %", systemImage: "arrow.up.and.down")
+                .font(.system(.footnote, design: .monospaced).bold())
+                .frame(minWidth: 120)
+                .accessibilityLabel("Waveform height \(ktRoundToInt(steps[at] * 100)) percent")
+            Button("Larger", systemImage: "plus") {
+                model.settings.waveformHeight = steps[min(at + 1, steps.count - 1)]
+            }
+            .labelStyle(.iconOnly)
+            .disabled(at == steps.count - 1)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 44)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+}
+
+/// Small colour pictures for menus: a colour map's ramp, a lane preset's five dots. Drawn in their own colours
+/// (a menu would otherwise tint them like a symbol).
+@MainActor
+enum Swatch {
+    static func ramp(_ lut: [UInt32]) -> UIImage {
+        let size = CGSize(width: 32, height: 14)
+        let image = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4).addClip()
+            let columns = Int(size.width)
+            for x in 0..<columns {
+                uiColor(lut[min(lut.count - 1, x * (lut.count - 1) / (columns - 1))]).setFill()
+                ctx.fill(CGRect(x: CGFloat(x), y: 0, width: 1, height: size.height))
+            }
+        }
+        return image.withRenderingMode(.alwaysOriginal)
+    }
+
+    static func dots(_ colors: [UInt32]) -> UIImage {
+        let d: CGFloat = 8, gap: CGFloat = 3
+        let size = CGSize(width: CGFloat(colors.count) * (d + gap) - gap, height: d)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            for (i, color) in colors.enumerated() {
+                uiColor(color).setFill()
+                UIBezierPath(ovalIn: CGRect(x: CGFloat(i) * (d + gap), y: 0, width: d, height: d)).fill()
+            }
+        }
+        return image.withRenderingMode(.alwaysOriginal)
+    }
+
+    private static func uiColor(_ argb: UInt32) -> UIColor {
+        UIColor(red: CGFloat(argb >> 16 & 0xFF) / 255, green: CGFloat(argb >> 8 & 0xFF) / 255,
+                blue: CGFloat(argb & 0xFF) / 255, alpha: 1)
     }
 }
 
@@ -206,9 +367,11 @@ private struct TimeBaseStepper: View {
     }
 }
 
-/// Which Stems lanes stand still: a lit button is held still, a plain one scrolls.
+/// The Stems page's front panel: the lanes' colour preset, then which lanes stand still — a lit button is
+/// held still, a plain one scrolls. Each button carries its lane's colour.
 private struct StemHoldToggles: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
 
     /// SpectraGate separates what is playing: a file, with the model in this build and chosen in Settings.
     private var gate: Bool {
@@ -217,15 +380,35 @@ private struct StemHoldToggles: View {
 
     var body: some View {
         @Bindable var model = model
+        let palette = Palette.of(dark: scheme == .dark)
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
+                    Menu {
+                        Section("Lane colours") {
+                            ForEach(StemColors.allCases, id: \.self) { preset in
+                                Toggle(isOn: Binding(get: { model.settings.stemColors == preset },
+                                                     set: { if $0 { model.settings.stemColors = preset } })) {
+                                    Label {
+                                        Text(preset.label)
+                                    } icon: {
+                                        Image(uiImage: Swatch.dots([2, 4, 3, 1, 0].map { palette.stemColor($0, preset) }))
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Label("Lane colours", systemImage: "paintpalette")
+                            .labelStyle(.iconOnly)
+                    }
+                    .menuOrder(.fixed)
+                    .buttonStyle(.glass)
                     Text("Hold still").font(.caption).foregroundStyle(.secondary)
-                    hold("Vocals", $model.settings.holdVocals)
-                    if gate || (model.settings.stemSynth && StemModels.hasSynth) { hold("Synth", $model.settings.holdSynth) }
-                    hold("Instruments", $model.settings.holdOther)
-                    hold("Bass", $model.settings.holdBass)
-                    hold("Drums", $model.settings.holdDrums)
+                    hold("Vocals", 2, $model.settings.holdVocals, palette)
+                    if gate || (model.settings.stemSynth && StemModels.hasSynth) { hold("Synth", 4, $model.settings.holdSynth, palette) }
+                    hold("Instruments", 3, $model.settings.holdOther, palette)
+                    hold("Bass/808", 1, $model.settings.holdBass, palette)
+                    hold("Drums", 0, $model.settings.holdDrums, palette)
                 }
                 .padding(.horizontal, 4)
             }
@@ -234,12 +417,22 @@ private struct StemHoldToggles: View {
         .scrollClipDisabled()
     }
 
+    /// `slot`: the lane's colour slot (Stem.kt's order: drums, bass, vocals, other, synth).
     @ViewBuilder
-    private func hold(_ name: String, _ on: Binding<Bool>) -> some View {
+    private func hold(_ name: String, _ slot: Int, _ on: Binding<Bool>, _ palette: Palette) -> some View {
+        let label = HStack(spacing: 5) {
+            Circle()
+                .fill(Color(argb: palette.stemColor(slot, model.settings.stemColors)))
+                .frame(width: 7, height: 7)
+                .overlay(Circle().stroke(.white.opacity(on.wrappedValue ? 0.6 : 0), lineWidth: 1))
+            Text(name)
+        }
         if on.wrappedValue {
-            Button(name) { on.wrappedValue.toggle() }.buttonStyle(.glassProminent)
+            Button { on.wrappedValue.toggle() } label: { label }.buttonStyle(.glassProminent)
+                .accessibilityLabel("\(name), held still")
         } else {
-            Button(name) { on.wrappedValue.toggle() }.buttonStyle(.glass)
+            Button { on.wrappedValue.toggle() } label: { label }.buttonStyle(.glass)
+                .accessibilityLabel("\(name), scrolling")
         }
     }
 }

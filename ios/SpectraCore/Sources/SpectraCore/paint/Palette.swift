@@ -62,7 +62,34 @@ public struct Palette: Sendable {
             .viridis: Palette.ramp([bgDeep, 0x440154, 0x3B528B, 0x21918C, 0x5EC962, 0xFDE725]),
             .ice: Palette.ramp([bgDeep, 0x06172B, 0x0B4F8A, 0x1BA9D8, 0x8BE9FD, 0xFFFFFF]),
             .mono: Palette.ramp([bgDeep, isDark ? 0xFFFFFF : 0x000000]),
+            // iPhone only for now; each also starts at the well colour.
+            .inferno: Palette.ramp([bgDeep, 0x1B0C41, 0x4A0C6B, 0x781C6D, 0xA52C60, 0xCF4446, 0xED6925, 0xFB9B06, 0xF7D13D, 0xFCFFA4]),
+            .turbo: Palette.ramp([bgDeep, 0x30123B, 0x4662D7, 0x36AAF9, 0x1AE4B6, 0x72FE5E, 0xC8EF34, 0xFABA39, 0xF66B19, 0xCA2A04]),
+            .heat: Palette.ramp([bgDeep, 0x3A0303, 0x8A0A00, 0xD42A00, 0xFF7A00, 0xFFC93C, 0xFFFFFF]),
+            .classic: Palette.ramp([bgDeep, 0x10104A, 0x3A0CA3, 0x9B1B8A, 0xE0293A, 0xF98E09, 0xFCE205, 0xFFFFFF]),
+            .phosphor: Palette.ramp([bgDeep, 0x062B12, 0x0E6B2E, 0x22C55E, 0x86EFAC, 0xF0FFF4]),
         ]
+    }
+
+    /// A Stems lane's colour: `slot` is the Stem's position in Stem.kt (drums, bass, vocals, other, synth).
+    /// Spectra's own preset is the palette's tokens; the others were picked to clear 4.5:1 against `bg`.
+    public func stemColor(_ slot: Int, _ preset: StemColors) -> UInt32 {
+        let i = min(max(slot, 0), 4)
+        switch preset {
+        case .spectra:
+            return [good, warn, accent2, accent, isDark ? 0xFFFF7AC8 : 0xFFB32A73][i]
+        case .neon:
+            return (isDark ? [0xFFB6FF3B, 0xFFFF8A3D, 0xFFFF5CD6, 0xFF7DA8FF, 0xFF3CF0FF]
+                           : [0xFF487300, 0xFFAD4500, 0xFFC20091, 0xFF0356FF, 0xFF007079])[i]
+        case .studio:
+            return (isDark ? [0xFFFF6B5E, 0xFFB48CFF, 0xFFFFD23F, 0xFF4FC3F7, 0xFF5EEA9B]
+                           : [0xFFCE1100, 0xFF7830FF, 0xFF816300, 0xFF076E9C, 0xFF0F773C])[i]
+        case .ocean:
+            return (isDark ? [0xFF5EF2C0, 0xFF4DA3FF, 0xFFC9F6FF, 0xFF8C9EFF, 0xFFC08CFF]
+                           : [0xFF097551, 0xFF0063CC, 0xFF007087, 0xFF3051FF, 0xFF8826FF])[i]
+        case .mono:
+            return text
+        }
     }
 
     /// The 256-entry colour map, 0xAARRGGBB.

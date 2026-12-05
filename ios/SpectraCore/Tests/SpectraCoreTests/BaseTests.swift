@@ -94,7 +94,7 @@ import SpectraFixtures
     @Test func paletteMatchesKotlin() throws {
         let f = try Fixture.load("palette")
         for (label, p) in [("dark", Palette.darkPalette), ("light", Palette.lightPalette)] {
-            for map in ColorMap.allCases {
+            for map in ColorMap.allCases where map.inKotlin {
                 #expect(p.colorMap(map) == f.argb("\(label).\(map.rawValue)"), "\(label) \(map)")
             }
             #expect([p.surfaceHigh, p.surfaceLow, Palette.withAlpha(p.accent, 0.37)] == f.argb("\(label).surfaces"))

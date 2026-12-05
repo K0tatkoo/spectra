@@ -94,6 +94,8 @@ public enum SpectrumStyle: String, CaseIterable, Codable, Sendable {
 
 public enum ColorMap: String, CaseIterable, Codable, Sendable {
     case nebula = "NEBULA", magma = "MAGMA", viridis = "VIRIDIS", ice = "ICE", mono = "MONO"
+    // iPhone only for now (2026-12-05): Palette.kt has the five above, and the fixture test compares those.
+    case inferno = "INFERNO", turbo = "TURBO", heat = "HEAT", classic = "CLASSIC", phosphor = "PHOSPHOR"
     public var label: String {
         switch self {
         case .nebula: "Nebula"
@@ -101,7 +103,154 @@ public enum ColorMap: String, CaseIterable, Codable, Sendable {
         case .viridis: "Viridis"
         case .ice: "Ice"
         case .mono: "Mono"
+        case .inferno: "Inferno"
+        case .turbo: "Turbo"
+        case .heat: "Heat"
+        case .classic: "Classic"
+        case .phosphor: "Phosphor"
         }
+    }
+
+    /// What it looks like, for the page's colour menu.
+    public var blurb: String {
+        switch self {
+        case .nebula: "Spectra's own violet to cyan"
+        case .magma: "Perceptual, black to cream"
+        case .viridis: "Perceptual, colour-blind safe"
+        case .ice: "Deep blue to white"
+        case .mono: "Grey scale, for print"
+        case .inferno: "Perceptual, black to yellow-white"
+        case .turbo: "Rainbow, the most contrast"
+        case .heat: "Red to yellow to white, like restoration tools"
+        case .classic: "Blue to purple to red to yellow, the old analysers' look"
+        case .phosphor: "Green, like an old scope screen"
+        }
+    }
+
+    /// Whether Palette.kt (Android, Windows) has it too.
+    public var inKotlin: Bool {
+        switch self {
+        case .nebula, .magma, .viridis, .ice, .mono: true
+        default: false
+        }
+    }
+}
+
+/// The Stems lanes' colours, one preset for all five lanes. Every colour clears 4.5:1 against the page in
+/// both themes, as the lane's name is written in it.
+public enum StemColors: String, CaseIterable, Codable, Sendable {
+    case spectra = "SPECTRA", neon = "NEON", studio = "STUDIO", ocean = "OCEAN", mono = "MONO"
+    public var label: String {
+        switch self {
+        case .spectra: "Spectra"
+        case .neon: "Neon"
+        case .studio: "Studio"
+        case .ocean: "Ocean"
+        case .mono: "Mono"
+        }
+    }
+}
+
+/// A professional starting point for the Spectrum page: transform size, range, slope, speed and style
+/// together, the way an analyser plug-in's presets set them. Picking one sets those settings; changing any
+/// of them afterwards makes it "Custom" (`matching` returns nil).
+public enum SpectrumPreset: String, CaseIterable, Sendable {
+    case standard, mixing, mastering, lowEnd, vocals, live, rta, hiRes
+
+    public var label: String {
+        switch self {
+        case .standard: "Spectra default"
+        case .mixing: "Mixing · 4.5 dB/oct"
+        case .mastering: "Mastering · slow average"
+        case .lowEnd: "Low end · 20–500 Hz"
+        case .vocals: "Vocals · 80 Hz–16 kHz"
+        case .live: "Live · fast bars"
+        case .rta: "RTA · pink flat"
+        case .hiRes: "Hi-res · 16k line"
+        }
+    }
+
+    /// Short, for the page's own button.
+    public var short: String {
+        switch self {
+        case .standard: "Default"
+        case .mixing: "Mixing"
+        case .mastering: "Mastering"
+        case .lowEnd: "Low end"
+        case .vocals: "Vocals"
+        case .live: "Live"
+        case .rta: "RTA"
+        case .hiRes: "Hi-res"
+        }
+    }
+
+    public var blurb: String {
+        switch self {
+        case .standard: "4096 points, full range, quick and smooth"
+        case .mixing: "8192 points, tilted 4.5 dB/oct: a balanced mix reads about flat"
+        case .mastering: "16384 points, a 1.5 s average, tilted: the whole track's tonal balance"
+        case .lowEnd: "16384 points over 20–500 Hz: kick, bass and 808 tuning"
+        case .vocals: "80 Hz–16 kHz, tilted 3 dB/oct: sibilance and mud"
+        case .live: "2048 points, bars, fast fall: a stage or a room as it happens"
+        case .rta: "Bars tilted 3 dB/oct, so pink noise reads flat: speakers and rooms"
+        case .hiRes: "16384 points, 87.5 % overlap, line to −120 dB: every partial"
+        }
+    }
+
+    private struct Values: Equatable {
+        var fftSize: Int, overlap: Int, freqScale: FreqScale, minHz: Float, maxHz: Float
+        var floorDb: Float, ceilingDb: Float, tiltDbPerOct: Float, weighting: Weighting
+        var spectrumStyle: SpectrumStyle, attackMs: Float, releaseMs: Float, peakHold: Bool
+    }
+
+    private var values: Values {
+        switch self {
+        case .standard: Values(fftSize: 4096, overlap: 4, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -100, ceilingDb: 0,
+                               tiltDbPerOct: 0, weighting: .z, spectrumStyle: .filled, attackMs: 20, releaseMs: 300, peakHold: true)
+        case .mixing: Values(fftSize: 8192, overlap: 4, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -90, ceilingDb: 0,
+                             tiltDbPerOct: 4.5, weighting: .z, spectrumStyle: .filled, attackMs: 30, releaseMs: 600, peakHold: true)
+        case .mastering: Values(fftSize: 16384, overlap: 8, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -90, ceilingDb: 0,
+                                tiltDbPerOct: 4.5, weighting: .z, spectrumStyle: .line, attackMs: 300, releaseMs: 1500, peakHold: true)
+        case .lowEnd: Values(fftSize: 16384, overlap: 8, freqScale: .log, minHz: 20, maxHz: 500, floorDb: -80, ceilingDb: 0,
+                             tiltDbPerOct: 0, weighting: .z, spectrumStyle: .filled, attackMs: 20, releaseMs: 400, peakHold: true)
+        case .vocals: Values(fftSize: 4096, overlap: 4, freqScale: .log, minHz: 80, maxHz: 16000, floorDb: -90, ceilingDb: 0,
+                             tiltDbPerOct: 3, weighting: .z, spectrumStyle: .filled, attackMs: 15, releaseMs: 250, peakHold: true)
+        case .live: Values(fftSize: 2048, overlap: 4, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -90, ceilingDb: 0,
+                           tiltDbPerOct: 0, weighting: .z, spectrumStyle: .bars, attackMs: 5, releaseMs: 120, peakHold: true)
+        case .rta: Values(fftSize: 8192, overlap: 4, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -80, ceilingDb: 0,
+                          tiltDbPerOct: 3, weighting: .z, spectrumStyle: .bars, attackMs: 50, releaseMs: 800, peakHold: false)
+        case .hiRes: Values(fftSize: 16384, overlap: 8, freqScale: .log, minHz: 20, maxHz: 20000, floorDb: -120, ceilingDb: 0,
+                            tiltDbPerOct: 0, weighting: .z, spectrumStyle: .line, attackMs: 10, releaseMs: 200, peakHold: true)
+        }
+    }
+
+    private static func values(of s: Settings) -> Values {
+        Values(fftSize: s.fftSize, overlap: s.overlap, freqScale: s.freqScale, minHz: s.minHz, maxHz: s.maxHz,
+               floorDb: s.floorDb, ceilingDb: s.ceilingDb, tiltDbPerOct: s.tiltDbPerOct, weighting: s.weighting,
+               spectrumStyle: s.spectrumStyle, attackMs: s.attackMs, releaseMs: s.releaseMs, peakHold: s.peakHold)
+    }
+
+    public func apply(to s: inout Settings) {
+        let v = values
+        s.fftSize = v.fftSize
+        s.overlap = v.overlap
+        s.freqScale = v.freqScale
+        s.minHz = v.minHz
+        s.maxHz = v.maxHz
+        s.floorDb = v.floorDb
+        s.ceilingDb = v.ceilingDb
+        s.tiltDbPerOct = v.tiltDbPerOct
+        s.weighting = v.weighting
+        s.spectrumStyle = v.spectrumStyle
+        s.attackMs = v.attackMs
+        s.releaseMs = v.releaseMs
+        s.peakHold = v.peakHold
+    }
+
+    /// The preset these settings are, or nil when something was changed by hand.
+    public static func matching(_ s: Settings) -> SpectrumPreset? {
+        let v = values(of: s)
+        return allCases.first { $0.values == v }
     }
 }
 
@@ -297,6 +446,10 @@ public struct Settings: Codable, Equatable, Sendable {
 
     // ---- held-still scopes and stems ------------------------------------
     public var waveformMode: WaveformMode = .free
+    /// The free-running Waveform page's height at full scale, as a share of each lane's half-height: 0.5 draws
+    /// a 0 dBFS peak halfway to the edge, so a loud master no longer fills the lane as a solid block. One of
+    /// `waveformHeights`; above 1 a quiet signal is magnified and the peaks are cut at the lane's edge.
+    public var waveformHeight: Float = 0.5
     /// Width of every held-still picture. Fixed in time rather than in cycles,
     /// so a higher note shows more, narrower cycles — the picture squeezes and
     /// stretches with the melody the way chiptune channel scopes do.
@@ -326,6 +479,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Draw each Stems lane at its real loudness (against the loudest lane), with its level under the mix beside
     /// its name, rather than every lane scaled to full height. Off, a faint leftover looks as big as the kick.
     public var stemTrueLevel: Bool = true
+    /// The lanes' colour preset.
+    public var stemColors: StemColors = .spectra
     public var nesRegion: Nes2A03.Region = .ntsc
 
     // ---- oscilloscope ----------------------------------------------------
@@ -367,6 +522,9 @@ public struct Settings: Codable, Equatable, Sendable {
         BandDef("Presence", 4000, 10000),
         BandDef("Air", 10000, 20000),
     ]
+
+    /// The Waveform page's height steps.
+    public static let waveformHeights: [Float] = [0.25, 0.5, 0.75, 1, 1.5, 2, 4]
 
     /// Off, light, medium, strong.
     public static let scopeCleans: [Float] = [0, 30, 60, 120]

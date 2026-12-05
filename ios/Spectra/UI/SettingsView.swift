@@ -51,6 +51,13 @@ struct SettingsView: View {
                 }
 
                 Section("Spectrum") {
+                    Picker("View preset", selection: Binding(
+                        get: { SpectrumPreset.matching(s) },
+                        set: { $0?.apply(to: &model.settings) }
+                    )) {
+                        Text("Custom").tag(SpectrumPreset?.none)
+                        ForEach(SpectrumPreset.allCases, id: \.self) { Text($0.label).tag(Optional($0)) }
+                    }
                     Picker("Frequency scale", selection: $model.settings.freqScale) {
                         ForEach(FreqScale.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
@@ -154,6 +161,9 @@ struct SettingsView: View {
                         ForEach(StemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     Toggle("Lanes at their real loudness", isOn: $model.settings.stemTrueLevel)
+                    Picker("Lane colours", selection: $model.settings.stemColors) {
+                        ForEach(StemColors.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Toggle("Synth lane", isOn: $model.settings.stemSynth)
                     Picker("Stem model threads", selection: $model.settings.stemThreads) {
                         Text("1 core").tag(1)
@@ -163,11 +173,12 @@ struct SettingsView: View {
                 } header: {
                     Text("Stems")
                 } footer: {
-                    Text("A playing file is separated by SpectraGateV11, Spectra's own model, into vocals, synth, instruments, "
-                        + "bass and drums: it listens to seconds on both sides of every moment, so it works ahead of the "
-                        + "playhead, and a seek waits a moment for it. The mic and other apps always use the live model. "
-                        + "The Stems page splits the music into vocals, instruments, bass and drums with a neural network running "
-                        + "on this \(UIDevice.current.model) — nothing is uploaded. It only runs while that page is on screen. The synth lane "
+                    Text("A file is separated by SpectraGateV11, Spectra's own model, into vocals, synth, instruments, "
+                        + "bass/808 and drums: it listens to seconds on both sides of every moment, so it works ahead of the "
+                        + "playhead, and a seek waits a moment for it. It starts the moment a song is picked, playing or "
+                        + "paused, on any page, and goes through the whole song once. The mic and other apps always use the "
+                        + "live model, which splits the music into vocals, instruments, bass/808 and drums with a neural network "
+                        + "running on this \(UIDevice.current.model) — nothing is uploaded — only while the Stems page is on screen. The synth lane "
                         + "takes synth leads and pads out of the vocals and instruments stems; it is tuned for electronic music, "
                         + "hardstyle above all.")
                 }

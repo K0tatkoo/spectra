@@ -19,7 +19,8 @@ public enum Stem: String, CaseIterable, Sendable {
     public var label: String {
         switch self {
         case .drums: "Drums"
-        case .bass: "Bass"
+        // Bass guitar, synth bass and 808s alike: the owner's "Bass/808" (2026-12-05).
+        case .bass: "Bass/808"
         case .vocals: "Vocals"
         // Everything played that is not vocals, a synth, bass or drums: the owner's "instruments" (2026-11-27;
         // the raw value stays OTHER, the Kotlin name).

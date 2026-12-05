@@ -65,6 +65,12 @@ final class AudioEngine: @unchecked Sendable {
 
     /// The newest analysis, or nil while stopped.
     var frame: AnalysisFrame? { frameBox.withLock { $0 } }
+
+    /// SpectraGate's progress over the file, read at this moment: also while the song sits paused, when no
+    /// blocks arrive and the newest frame is as old as the pause. Nil without a file or with the live model.
+    var fileStemsInfo: StemsInfo? { scopesBox.withLock { $0 }?.scopes.fileStemsInfo }
+    /// The running loop's scopes, for what can be read between blocks.
+    private let scopesBox = Mutex<ScopesHolder?>(nil)
     var state: State { status.withLock { $0.0 } }
     var isPaused: Bool { paused.load(ordering: .relaxed) }
     var currentSettings: Settings { settingsBox.withLock { $0 } }
@@ -169,9 +175,11 @@ final class AudioEngine: @unchecked Sendable {
         var block = [Float](repeating: 0, count: s.fftSize)
         var hop = s.hopSize
         let scopes = makeScopes(rate)
-        // A file: the Stems page may show it separated ahead of the playhead (SpectraGate), at the player's own place.
+        scopesBox.withLock { $0 = ScopesHolder(scopes) }
+        // A file: the Stems page shows it separated ahead of the playhead (SpectraGate), at the player's own
+        // place. Separation starts right away, while the song still sits paused, so it is ready when played.
         if let file = cap as? FileCapture {
-            scopes.attachFile(file.url) { [weak file] in file?.playheadAt44k ?? 0 }
+            scopes.attachFile(file.url, separateNow: s.stemEngine == .gate) { [weak file] in file?.playheadAt44k ?? 0 }
         }
         let scopeL = MonoRing(size: Self.scopeSpan)
         let scopeR = MonoRing(size: Self.scopeSpan)
@@ -334,6 +342,7 @@ final class AudioEngine: @unchecked Sendable {
             }
         }
 
+        scopesBox.withLock { $0 = nil }
         scopes.release()
         running.store(false, ordering: .releasing)
     }
@@ -407,9 +416,12 @@ protocol HeldScopes: AnyObject {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float)
     /// The file that is playing (nil: none), and where the player is in it, in 44.1 kHz frames.
-    func attachFile(_ url: URL?, playhead: @escaping @Sendable () -> Int64)
+    /// `separateNow`: start separating it at once, before it plays.
+    func attachFile(_ url: URL?, separateNow: Bool, playhead: @escaping @Sendable () -> Int64)
     var latest: ScopeFrame? { get }
     var latestNes: NesReading? { get }
+    /// SpectraGate's progress over the attached file, from any thread; nil when it is not separating one.
+    var fileStemsInfo: StemsInfo? { get }
     func reset()
     func release()
 }
@@ -417,9 +429,16 @@ protocol HeldScopes: AnyObject {
 final class NoScopes: HeldScopes {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float) {}
-    func attachFile(_ url: URL?, playhead: @escaping @Sendable () -> Int64) {}
+    func attachFile(_ url: URL?, separateNow: Bool, playhead: @escaping @Sendable () -> Int64) {}
     var latest: ScopeFrame? { nil }
     var latestNes: NesReading? { nil }
+    var fileStemsInfo: StemsInfo? { nil }
     func reset() {}
     func release() {}
+}
+
+/// The loop's scopes behind one reference, so the UI thread can ask them between blocks.
+final class ScopesHolder: @unchecked Sendable {
+    let scopes: HeldScopes
+    init(_ scopes: HeldScopes) { self.scopes = scopes }
 }

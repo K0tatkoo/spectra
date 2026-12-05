@@ -13,6 +13,9 @@ import SpectraCore
 @MainActor
 final class VizPainter {
     var palette: Palette = .darkPalette
+    /// SpectraGate's progress read just now (AudioEngine.fileStemsInfo), for the Stems page: it moves on while
+    /// the song is paused, when the newest frame does not.
+    var fileStems: StemsInfo? = nil
 
     // Cached per-pixel bin mapping for the spectrum.
     private var mapWidth = 0
@@ -50,7 +53,7 @@ final class VizPainter {
         case .stereo: drawStereo(ctx, area, f, s)
         case .waveform:
             switch s.waveformMode {
-            case .free: drawWaveform(ctx, area, f)
+            case .free: drawWaveform(ctx, area, f, height: s.waveformHeight)
             case .hold: drawHold(ctx, area, f)
             case .nes:
                 var o = NesOptions()
@@ -549,28 +552,43 @@ final class VizPainter {
 
     // ---- waveform ----------------------------------------------------------
 
-    private func drawWaveform(_ ctx: GraphicsContext, _ area: CGRect, _ f: AnalysisFrame) {
+    /// `height`: where full scale sits, as a share of each lane's half-height (Settings.waveformHeight).
+    private func drawWaveform(_ ctx: GraphicsContext, _ area: CGRect, _ f: AnalysisFrame, height: Float) {
         if !f.waveR.isEmpty {
             let gap: CGFloat = 6
             let h = (area.height - gap) / 2
-            drawTrace(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: h), f.waveL, palette.accent)
-            drawTrace(ctx, CGRect(x: area.minX, y: area.minY + h + gap, width: area.width, height: h), f.waveR, palette.accent2)
+            drawTrace(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: h), f.waveL, palette.accent, height: height)
+            drawTrace(ctx, CGRect(x: area.minX, y: area.minY + h + gap, width: area.width, height: h), f.waveR, palette.accent2, height: height)
         } else {
-            drawTrace(ctx, area, f.waveL, palette.accent)
+            drawTrace(ctx, area, f.waveL, palette.accent, height: height)
         }
     }
 
-    private func drawTrace(_ ctx: GraphicsContext, _ r: CGRect, _ samples: [Float], _ color: UInt32) {
+    private func drawTrace(_ ctx: GraphicsContext, _ r: CGRect, _ samples: [Float], _ color: UInt32, height: Float = 1) {
         guard !samples.isEmpty else { return }
+        var ctx = ctx
+        ctx.clip(to: Path(r))
         var axis = Path()
         axis.move(to: CGPoint(x: r.minX, y: r.midY))
         axis.addLine(to: CGPoint(x: r.maxX, y: r.midY))
         ctx.stroke(axis, with: .color(c(palette.line, 0.9)), lineWidth: 0.7)
+        let half = r.height / 2 * 0.94
+        let full = half * CGFloat(height)
+        // Full scale, ±0 dBFS, as two faint dashes while it is inside the lane: the height reads as a level.
+        if height < 1 {
+            var fs = Path()
+            for y in [r.midY - full, r.midY + full] {
+                fs.move(to: CGPoint(x: r.minX, y: y))
+                fs.addLine(to: CGPoint(x: r.maxX, y: y))
+            }
+            ctx.stroke(fs, with: .color(c(palette.line)), style: StrokeStyle(lineWidth: 0.7, dash: [3, 4]))
+            ctx.draw(label("0 dBFS", 8.5, palette.textFaint), at: CGPoint(x: r.maxX - 2, y: r.midY - full - 2), anchor: .bottomTrailing)
+        }
         var p = Path()
-        let half = r.height / 2
+        let limit = Float(r.height / 2 / max(full, 1)) + 0.05
         for (i, v) in samples.enumerated() {
             let pt = CGPoint(x: r.minX + r.width * CGFloat(i) / CGFloat(samples.count - 1),
-                             y: r.midY - CGFloat(coerceIn(v, -1, 1)) * half * 0.94)
+                             y: r.midY - CGFloat(coerceIn(v, -limit, limit)) * full)
             if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
         }
         ctx.stroke(p, with: .color(c(color)), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
@@ -582,7 +600,14 @@ final class VizPainter {
     /// its own colour — the chiptune channel-scope look, applied to a real mix.
     private func drawStems(_ ctx: GraphicsContext, _ area: CGRect, _ f: AnalysisFrame, _ s: Settings) {
         let lanes = f.scopes?.stems ?? []
-        let info = f.scopes?.stemsInfo
+        let info = s.stemEngine == .gate ? (fileStems ?? f.scopes?.stemsInfo) : f.scopes?.stemsInfo
+        // Paused before the page was ever shown: no lanes yet, but SpectraGate is at work — say how far.
+        if lanes.isEmpty, let info, info.file != nil {
+            drawStemsHeader(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: 26), info)
+            drawWrappedText(ctx, area, info.state == .failed ? (info.message ?? "SpectraGate failed")
+                                : "The lanes follow the song while it plays.", bad: info.state == .failed)
+            return
+        }
         if lanes.isEmpty {
             let message: String = switch info?.state {
             case nil: "starting the stem model…"
@@ -593,8 +618,8 @@ final class VizPainter {
             drawWrappedText(ctx, area, message, bad: info?.state == .failed)
             return
         }
-        // Which model is separating, said where it cannot be missed.
-        let headerH: CGFloat = info == nil ? 0 : 24
+        // How far the separation is, said where it cannot be missed (the model's name is in the title bar).
+        let headerH: CGFloat = info == nil ? 0 : 26
         if let info { drawStemsHeader(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: headerH), info) }
         let footerH: CGFloat = info == nil ? 0 : 16
         let body = CGRect(x: area.minX, y: area.minY + headerH, width: area.width, height: area.height - footerH - headerH)
@@ -613,7 +638,7 @@ final class VizPainter {
             let amp: Float = s.stemTrueLevel ? Float(pow(10, (db - topDb) / 20)) : 1
             let under = Int((db - mixDb).rounded())
             let level = lane.trace.mode == .quiet ? nil : "\(under == 0 ? 0 : under) dB"
-            drawScopeLane(ctx, r, lane.name, lane.trace, laneColor(lane.slot), amplitude: amp, level: level)
+            drawScopeLane(ctx, r, lane.name, lane.trace, palette.stemColor(lane.slot, s.stemColors), amplitude: amp, level: level)
             if i < lanes.count - 1 {
                 var sep = Path()
                 sep.move(to: CGPoint(x: r.minX, y: r.maxY + gap / 2))
@@ -625,37 +650,37 @@ final class VizPainter {
         if let info { drawStemsFooter(ctx, CGRect(x: area.minX, y: body.maxY, width: area.width, height: footerH), info, s) }
     }
 
-    /// Each stem its own colour, whichever lanes are showing. Synth has no
-    /// token of its own; its pink clears 4.5:1 against the page in both themes.
-    /// `slot` is the Stem's position in Stem.kt: drums, bass, vocals, other, synth.
-    private func laneColor(_ slot: Int) -> UInt32 {
-        switch slot {
-        case 2: palette.accent2
-        case 3: palette.accent
-        case 1: palette.warn
-        case 4: palette.isDark ? Self.synthDark : Self.synthLight
-        default: palette.good
-        }
-    }
-
-    /// The model badge over the lanes: SpectraGate (a file, separated ahead) or the live StemgenRT, and how far it is.
+    /// Over the lanes: how far SpectraGate is through the song, pulsing while it works, on a thin progress
+    /// line; or that the live StemgenRT is separating. The model's own name is in the title bar.
     private func drawStemsHeader(_ ctx: GraphicsContext, _ r: CGRect, _ info: StemsInfo) {
-        let name: String, status: String, color: UInt32
+        let status: String, color: UInt32
+        var progress: Float? = nil
+        var working = false
         if let file = info.file {
-            name = file.model
-            if info.state == .failed { status = "failed" }
-            else if file.speed == 0 && file.done == 0 { status = "loading the song…" }
-            else if !file.ready { status = "separating ahead…" }
-            else if file.done >= 1 { status = "whole song separated" }
-            else { status = "\(Int(file.done * 100)) % of the song separated" }
-            color = palette.accent
+            if info.state == .failed { status = "SpectraGate failed"; color = palette.bad }
+            else if file.done >= 1 { status = "Whole song separated"; color = palette.good; progress = 1 }
+            else if file.speed == 0 && file.done == 0 {
+                status = "Loading the song…"; color = palette.accent; working = true; progress = 0
+            } else {
+                status = "Separating song · \(Int(file.done * 100)) %"; color = palette.accent; working = true
+                progress = file.done
+            }
         } else {
-            name = "StemgenRT · live"
-            status = info.state == .failed ? "failed" : "the old live model"
-            color = palette.textDim
+            status = info.state == .failed ? "Live separation failed" : "Separating live, 2.9 ms behind the sound"
+            color = info.state == .failed ? palette.bad : palette.textDim
         }
-        ctx.draw(label(name, 15, color), at: CGPoint(x: r.minX, y: r.midY - 2), anchor: .leading)
-        ctx.draw(mono(status, 10, info.state == .failed ? palette.bad : palette.textFaint), at: CGPoint(x: r.maxX, y: r.midY - 2), anchor: .trailing)
+        // A slow breath, 1.6 s, between 35 % and full: alive, but calm enough to read.
+        let pulse: Float = working
+            ? 0.35 + 0.65 * Float(0.5 + 0.5 * cos(2 * Double.pi * Date.timeIntervalSinceReferenceDate / 1.6))
+            : 1
+        let text = Text(status).font(.system(size: 13, weight: .semibold)).foregroundStyle(c(color, pulse))
+        ctx.draw(text, at: CGPoint(x: r.minX, y: r.midY - 3), anchor: .leading)
+        if let progress {
+            let track = CGRect(x: r.minX, y: r.maxY - 4, width: r.width, height: 2)
+            ctx.fill(Path(roundedRect: track, cornerRadius: 1), with: .color(c(palette.line)))
+            let done = CGRect(x: track.minX, y: track.minY, width: track.width * CGFloat(min(max(progress, 0), 1)), height: track.height)
+            ctx.fill(Path(roundedRect: done, cornerRadius: 1), with: .color(c(color, working ? 0.5 + 0.5 * pulse : 1)))
+        }
     }
 
     private func drawStemsFooter(_ ctx: GraphicsContext, _ r: CGRect, _ info: StemsInfo, _ s: Settings) {
@@ -1008,10 +1033,6 @@ final class VizPainter {
     private func dbText(_ db: Float) -> String { db <= PeakHold.floorDb + 1 ? "-inf" : String(format: "%.0f", db) }
 
     private func lufsText(_ v: Float) -> String { v <= -70 ? "—" : String(format: "%.1f", v) }
-
-    /// The synth lane: 6.5:1 on the dark page, 5.0:1 on the light one.
-    static let synthDark: UInt32 = 0xFFFF7AC8
-    static let synthLight: UInt32 = 0xFFB32A73
 
     static let gridFreqs: [Float] = [20, 30, 50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 10000, 20000]
 }

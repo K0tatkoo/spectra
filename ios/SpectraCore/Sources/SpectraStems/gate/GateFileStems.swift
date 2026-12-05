@@ -13,7 +13,9 @@ import Synchronization
 /// as mono Float16 for the whole song (a four-minute song: about 106 MB), so nothing is separated twice.
 ///
 /// The Stems page reads it through `read`, at the player's own position. The worker only works while
-/// `active` (the page is on screen), like the live model.
+/// `active`: the app turns it on as soon as a song is picked, playing or paused, on whichever page, so the
+/// song is ready by the time the Stems page is opened. Given `playhead`, the worker follows the player
+/// itself, so a seek while paused still moves where it separates next.
 ///
 /// `start`, `stop`, `setActive`, `want`, `read` and `status` may be called from any thread.
 public final class GateFileStems: @unchecked Sendable {
@@ -31,12 +33,16 @@ public final class GateFileStems: @unchecked Sendable {
     private let modelFile: URL
     private let threads: Int
     private let hooks: any StemWorkerHooks
+    /// Where the player is, in 44.1 kHz frames, read by the worker before it picks each chunk. Nil: only `want`.
+    private let follow: (@Sendable () -> Int64)?
 
-    public init(fileURL: URL, modelFile: URL, threads: Int = 2, hooks: any StemWorkerHooks = .none) {
+    public init(fileURL: URL, modelFile: URL, threads: Int = 2, hooks: any StemWorkerHooks = .none,
+                playhead: (@Sendable () -> Int64)? = nil) {
         self.fileURL = fileURL
         self.modelFile = modelFile
         self.threads = threads
         self.hooks = hooks
+        self.follow = playhead
     }
 
     deinit { stop() }
@@ -70,7 +76,7 @@ public final class GateFileStems: @unchecked Sendable {
         }
     }
 
-    /// Work only while somebody looks: the Stems page is on screen.
+    /// Work only while on: from the moment a song is picked, while Settings choose SpectraGate.
     public func setActive(_ on: Bool) {
         if _active.exchange(on, ordering: .relaxed) != on && on { parker.unpark() }
     }
@@ -182,6 +188,7 @@ public final class GateFileStems: @unchecked Sendable {
         setStatus(.running(done: 0, speed: 0, ahead: false))
 
         while running.load(ordering: .relaxed) {
+            if let follow { _playhead.store(max(0, follow()), ordering: .relaxed) }
             guard _active.load(ordering: .relaxed), let k = nextChunk() else {
                 publish(speed)
                 parker.park(nanos: 200_000_000)
