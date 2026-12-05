@@ -100,7 +100,7 @@ private struct StemsTitle: View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("Stems").font(.headline)
             Text(gate ? StemEngine.gate.label : "StemgenRT · live")
-                .font(.subheadline.weight(.semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tint)
         }
         .lineLimit(1)
@@ -168,7 +168,7 @@ private struct PageControls: View {
 
     static func height(for page: VizPage, settings: Settings) -> CGFloat {
         switch page {
-        case .waveform: settings.waveformMode == .free ? 108 : 56
+        case .waveform: 108
         case .oscilloscope, .stems, .spectrum, .spectrogram: 56
         default: 0
         }
@@ -183,7 +183,7 @@ private struct PageControls: View {
             ColorMapMenu()
         case .waveform:
             VStack(spacing: 8) {
-                if model.settings.waveformMode == .free { WaveHeightStepper() }
+                WaveHeightStepper()
                 Picker("Mode", selection: $model.settings.waveformMode) {
                     ForEach(WaveformMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
@@ -281,19 +281,19 @@ private struct WaveHeightStepper: View {
 
     var body: some View {
         let steps = Settings.waveformHeights
-        let at = steps.indices.min { abs(steps[$0] - model.settings.waveformHeight) < abs(steps[$1] - model.settings.waveformHeight) } ?? 1
+        let at = steps.indices.min { abs(steps[$0] - model.settings.waveformModeHeight) < abs(steps[$1] - model.settings.waveformModeHeight) } ?? 1
         HStack(spacing: 4) {
             Button("Smaller", systemImage: "minus") {
-                model.settings.waveformHeight = steps[max(at - 1, 0)]
+                model.settings.waveformModeHeight = steps[max(at - 1, 0)]
             }
             .labelStyle(.iconOnly)
             .disabled(at == 0)
             Label("Height \(ktRoundToInt(steps[at] * 100)) %", systemImage: "arrow.up.and.down")
                 .font(.system(.footnote, design: .monospaced).bold())
                 .frame(minWidth: 120)
-                .accessibilityLabel("Waveform height \(ktRoundToInt(steps[at] * 100)) percent")
+                .accessibilityLabel("\(model.settings.waveformMode.label) height \(ktRoundToInt(steps[at] * 100)) percent")
             Button("Larger", systemImage: "plus") {
-                model.settings.waveformHeight = steps[min(at + 1, steps.count - 1)]
+                model.settings.waveformModeHeight = steps[min(at + 1, steps.count - 1)]
             }
             .labelStyle(.iconOnly)
             .disabled(at == steps.count - 1)

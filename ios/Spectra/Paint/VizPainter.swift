@@ -54,11 +54,11 @@ final class VizPainter {
         case .waveform:
             switch s.waveformMode {
             case .free: drawWaveform(ctx, area, f, height: s.waveformHeight)
-            case .hold: drawHold(ctx, area, f)
+            case .hold: drawHold(ctx, area, f, height: s.holdHeight)
             case .nes:
                 var o = NesOptions()
                 o.region = s.nesRegion
-                drawNesTriangle(ctx, area, f.nes, o)
+                drawNesTriangle(ctx, area, f.nes, o, zoom: s.nesHeight)
             }
         case .oscilloscope: tube.draw(ctx, area: area, frame: f, settings: s, palette: palette)
         case .stems: drawStems(ctx, area, f, s)
@@ -725,13 +725,14 @@ final class VizPainter {
         }
     }
 
-    /// The Waveform page in "hold still" mode: one lane, the mix, locked to its loudest note.
-    private func drawHold(_ ctx: GraphicsContext, _ area: CGRect, _ f: AnalysisFrame) {
+    /// The Waveform page in "hold still" mode: one lane, the mix, locked to its loudest note. The trace comes
+    /// normalised to its own peak, so `height` is a plain zoom (1: peak at the lane's edge).
+    private func drawHold(_ ctx: GraphicsContext, _ area: CGRect, _ f: AnalysisFrame, height: Float = 1) {
         guard let trace = f.scopes?.hold else {
             drawIdleText(ctx, area, "listening for a note to hold", size: 12)
             return
         }
-        drawScopeLane(ctx, area, "Mix", trace, palette.accent2, large: true)
+        drawScopeLane(ctx, area, "Mix", trace, palette.accent2, large: true, amplitude: height)
     }
 
     /// One held-still lane: centre line, the wave, and a label saying what it is
@@ -795,7 +796,8 @@ final class VizPainter {
     /// axis is *phase*, not time — 0 is the first DAC step of a period and the
     /// reading is normalised to the chip's own ±1. That is what lets the ideal
     /// wave be drawn as a fixed shape rather than fitted to the trace.
-    private func drawNesTriangle(_ ctx: GraphicsContext, _ area: CGRect, _ reading: NesReading?, _ o: NesOptions) {
+    /// `zoom` scales it vertically (1: the chip's ±1 fills the well), staircase and level ladder with it.
+    private func drawNesTriangle(_ ctx: GraphicsContext, _ area: CGRect, _ reading: NesReading?, _ o: NesOptions, zoom: Float = 1) {
         let headerH: CGFloat = 28
         let footerH: CGFloat = 34
         let axisW: CGFloat = 22
@@ -804,7 +806,7 @@ final class VizPainter {
         guard plot.width >= 8, plot.height >= 8 else { return }
 
         let cycles = coerceIn(reading?.cycles ?? o.cycles, 1, 8)
-        drawNesGrid(ctx, plot, cycles, o)
+        drawNesGrid(ctx, plot, cycles, o, zoom: zoom)
 
         guard let reading else {
             drawIdleText(ctx, plot, "listening for a triangle between \(Int(o.huntMinHz)) and \(Int(o.huntMaxHz)) Hz", size: 12)
@@ -812,8 +814,10 @@ final class VizPainter {
             return
         }
 
-        let half = plot.height / 2 * 0.92
-        let yFor: (Float) -> CGFloat = { v in plot.midY - CGFloat(coerceIn(v, -1.15, 1.15)) * half }
+        let half = plot.height / 2 * 0.92 * CGFloat(zoom)
+        // Overshoot is drawn up to the well's edge (15 % past the chip's ±1 at full height; further when zoomed out).
+        let reach = max(1.15, Float(plot.height / 2 / half) + 0.05)
+        let yFor: (Float) -> CGFloat = { v in plot.midY - CGFloat(coerceIn(v, -reach, reach)) * half }
         let xFor: (Float) -> CGFloat = { phase in plot.minX + plot.width * CGFloat(phase) / CGFloat(cycles) }
 
         // Clipped to the well: the scale leaves 15 % of headroom so an overshoot
@@ -830,19 +834,22 @@ final class VizPainter {
 
         drawNesHeader(ctx, CGRect(x: area.minX, y: area.minY, width: area.width, height: headerH), reading, o)
         drawNesFooter(ctx, CGRect(x: area.minX, y: area.maxY - footerH, width: area.width, height: footerH), reading, o)
+        // Zoomed in, the outer levels leave the well: their numbers go with them rather than over the readouts.
         for level in [0, 4, 8, 11, 15] {
-            ctx.draw(mono("\(level)", 8, palette.textFaint),
-                     at: CGPoint(x: area.minX + axisW - 4, y: yFor(Nes2A03.valueOfLevel(level))), anchor: .trailing)
+            let y = yFor(Nes2A03.valueOfLevel(level))
+            guard y >= plot.minY - 1, y <= plot.maxY + 1 else { continue }
+            ctx.draw(mono("\(level)", 8, palette.textFaint), at: CGPoint(x: area.minX + axisW - 4, y: y), anchor: .trailing)
         }
     }
 
     /// The 4-bit ladder and the 32-step time grid: the chip's two quantisations, drawn.
-    private func drawNesGrid(_ ctx: GraphicsContext, _ plot: CGRect, _ cycles: Int, _ o: NesOptions) {
+    private func drawNesGrid(_ ctx: GraphicsContext, _ plot: CGRect, _ cycles: Int, _ o: NesOptions, zoom: Float = 1) {
         ctx.fill(Path(roundedRect: plot, cornerRadius: 10), with: .color(c(palette.bgDeep)))
-        let half = plot.height / 2 * 0.92
+        let half = plot.height / 2 * 0.92 * CGFloat(zoom)
         if o.showLevels {
             for level in 0..<Nes2A03.levels {
                 let y = plot.midY - CGFloat(Nes2A03.valueOfLevel(level)) * half
+                guard y >= plot.minY, y <= plot.maxY else { continue }
                 var p = Path()
                 p.move(to: CGPoint(x: plot.minX, y: y))
                 p.addLine(to: CGPoint(x: plot.maxX, y: y))

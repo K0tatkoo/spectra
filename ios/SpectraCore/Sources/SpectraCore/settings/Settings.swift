@@ -450,6 +450,28 @@ public struct Settings: Codable, Equatable, Sendable {
     /// a 0 dBFS peak halfway to the edge, so a loud master no longer fills the lane as a solid block. One of
     /// `waveformHeights`; above 1 a quiet signal is magnified and the peaks are cut at the lane's edge.
     public var waveformHeight: Float = 0.5
+    /// The same zoom for "hold still" and the 2A03 triangle, kept apart: their pictures arrive normalised (to the
+    /// trace's own peak, to the chip's ±1), so 1 fills the lane and the steps only shrink or magnify the shape.
+    public var holdHeight: Float = 1
+    public var nesHeight: Float = 1
+
+    /// The height the Waveform page's stepper shows and sets: the current mode's own.
+    public var waveformModeHeight: Float {
+        get {
+            switch waveformMode {
+            case .free: waveformHeight
+            case .hold: holdHeight
+            case .nes: nesHeight
+            }
+        }
+        set {
+            switch waveformMode {
+            case .free: waveformHeight = newValue
+            case .hold: holdHeight = newValue
+            case .nes: nesHeight = newValue
+            }
+        }
+    }
     /// Width of every held-still picture. Fixed in time rather than in cycles,
     /// so a higher note shows more, narrower cycles — the picture squeezes and
     /// stretches with the melody the way chiptune channel scopes do.
