@@ -41,7 +41,7 @@ from ownstems.mixer import MixConfig  # noqa: E402
 from ownstems import STEMS  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet, net_from_checkpoint  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
-from ownstems.training import (MixStream, fixed_set, leak_scores, leak_set, stems_loss,  # noqa: E402
+from ownstems.training import (MixStream, fixed_set, hat_loss, leak_scores, leak_set, stems_loss,  # noqa: E402
                                synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
 
 RATE = 44100
@@ -139,6 +139,13 @@ def main():
                          "on ordinary examples, so new data can re-split vocals and \"other\" but not pull synth away")
     ap.add_argument("--guard-weight", type=float, default=0.5,
                     help="weight of the guard's loss (stems_loss on the synth lane against the guard's) in the total")
+    ap.add_argument("--guard-lanes", default="synth", choices=("synth", "all"),
+                    help="the lanes the guard holds: v11's synth only, or (live2) all five, the guard as the teacher")
+    ap.add_argument("--guard-real", action="store_true",
+                    help="live2: the guard also teaches on real-song examples (MixStream flag 0.75), not only on "
+                         "ordinary ones")
+    ap.add_argument("--hat-loss", type=float, default=0.0,
+                    help="live2: weight of an extra L1 on the drum lane's 6-16 kHz STFT magnitudes (training.hat_loss)")
     ap.add_argument("--mix-config", default="",
                     help="MixConfig overrides for training and held-out examples, e.g. \"edm_vocals=0.25,horn_weight=1.5\"")
     ap.add_argument("--hat-weight", type=float, default=0.0,
@@ -152,6 +159,12 @@ def main():
                          "from a non-causal model, its weights are the start and only the mask is new")
     ap.add_argument("--context", type=int, default=0,
                     help="with --causal: frames of the past each frame may attend to (256 = 2.97 s); 0 = all of the chunk")
+    ap.add_argument("--ahead", type=int, default=0,
+                    help="with --causal (live2): frames the first block may look ahead (ModelConfig.ahead); "
+                         "each adds a hop (11.6 ms) of latency")
+    ap.add_argument("--valid-warm", type=float, default=None,
+                    help="seconds of warm-up in front of every check clip, not scored (validate's skip); default "
+                         "3 for a causal model (a stream always has its past), 0 otherwise")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for the GPU (measured: 49x the server's CPUs)")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--bench-steps", type=int, default=5)
@@ -176,7 +189,7 @@ def main():
         init = torch.load(args.init, map_location="cpu", weights_only=False)
     cfg = ModelConfig(**ckpt["config"]) if ckpt else ModelConfig(**init["config"]) if init else ModelConfig.preset(args.preset)
     if args.causal and not ckpt:  # a resumed run keeps its own config
-        cfg = dataclasses.replace(cfg, causal=True, context=args.context)
+        cfg = dataclasses.replace(cfg, causal=True, context=args.context, ahead=args.ahead)
     dev = torch.device(args.device)
     if dev.type == "cuda":  # TF32 matrix maths on the GPU's tensor cores: same results to ~3 digits
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -212,7 +225,12 @@ def main():
         print(f"mix config overrides: {over}", flush=True)
     mix_cfg = MixConfig(seconds=args.seconds, split="train", source_weights=weights, **over)
 
-    valid_cfg = MixConfig(seconds=args.valid_seconds, split="valid", source_weights=weights, **over)
+    # live2: a causal model is scored after a warm-up, as it runs on a stream (training.validate's skip)
+    warm = args.valid_warm if args.valid_warm is not None else (3.0 if cfg.causal else 0.0)
+    skip = int(warm * RATE)
+    if warm:
+        print(f"check clips: {warm:g} s of warm-up, then {args.valid_seconds:g} s scored", flush=True)
+    valid_cfg = MixConfig(seconds=args.valid_seconds + warm, split="valid", source_weights=weights, **over)
     valid_path = out / "valid.pt"
     valid = torch.load(valid_path, weights_only=False) if valid_path.exists() else None
     new_set = None
@@ -265,7 +283,7 @@ def main():
             realsong = torch.load(realsong_path, weights_only=False)
         else:
             t0 = time.time()
-            realsong = realsong_set(args.root, args.valid_seconds, args.realsong_clips, seed=779)
+            realsong = realsong_set(args.root, args.valid_seconds + warm, args.realsong_clips, seed=779)
             if realsong:
                 atomic_save(realsong, realsong_path)
             print(f"real-song check: {len(realsong.get('mix', []))} windows of {realsong.get('songs', 0)} held-out songs "
@@ -280,7 +298,8 @@ def main():
         with torch.no_grad():  # the guard's synth on the held-out set, once, for guard_synth_sdr
             gm = normalised(valid["mix"], valid["stems"])[0]
             valid_guard = torch.cat([guard(gm[i:i + 4].to(dev))[:, s_i].cpu() for i in range(0, len(gm), 4)])
-        print(f"synth guard: {args.guard} at weight {args.guard_weight}", flush=True)
+        print(f"guard: {args.guard} at weight {args.guard_weight}, lanes {args.guard_lanes}"
+              + (", real songs too" if args.guard_real else ""), flush=True)
     stream = MixStream(args.root, mix_cfg, seed=args.seed * 1_000_003 + step, flags=guard is not None)
     loader = iter(DataLoader(stream, batch_size=args.batch, num_workers=args.workers, worker_init_fn=worker_init,
                              prefetch_factor=4, persistent_workers=False,
@@ -310,27 +329,28 @@ def main():
     def run_valid():
         nonlocal best
         t0 = time.time()
-        row = {"step": step, "valid": validate(ema, valid)}
+        row = {"step": step, "valid": validate(ema, valid, skip=skip)}
         if leak:  # the pick: held-out mean SDR, less what leaks into vocals from music with none
-            row["valid"].update(leak_scores(ema, leak))
+            row["valid"].update(leak_scores(ema, leak, skip=skip))
             leaks = [row["valid"][f"leak_{k}"] for k in leak]
             row["valid"]["pick"] = round(row["valid"]["mean_sdr"] - args.leak_weight * sum(leaks) / len(leaks), 3)
         if synth:  # and (v7) the synth lane on real synths over a beat
-            row["valid"].update(synth_scores(ema, synth))
+            row["valid"].update(synth_scores(ema, synth, skip=skip))
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
                                          + args.synth_weight * row["valid"]["synth_real_sdr"]
                                          + args.hat_weight * row["valid"].get("drums_top_sdr", 0.0), 3)
         if realsong:  # v10: and real held-out songs, as their producers mixed them
-            rs = validate(ema, realsong)
+            rs = validate(ema, realsong, skip=skip)
             row["valid"].update({f"real_{k}": v for k, v in rs.items() if not k.startswith("hardstyle")})
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
                                          + args.realsong_weight * rs["mean_sdr"], 3)
         if guard is not None:  # how far the synth lane has moved from the guard's on the held-out set (dB)
             with torch.no_grad():
                 gm = normalised(valid["mix"], valid["stems"])[0]
-                e = torch.cat([ema(gm[i:i + 4].to(dev))[:, s_i].cpu() for i in range(0, len(gm), 4)])
-            row["valid"]["guard_synth_sdr"] = round(float(10 * torch.log10(valid_guard.square().sum()
-                                                                           / ((e - valid_guard).square().sum() + 1e-12))), 2)
+                e = torch.cat([ema(gm[i:i + 4].to(dev))[:, s_i].cpu() for i in range(0, len(gm), 4)])[..., skip:]
+            vg = valid_guard[..., skip:]
+            row["valid"]["guard_synth_sdr"] = round(float(10 * torch.log10(vg.square().sum()
+                                                                           / ((e - vg).square().sum() + 1e-12))), 2)
         row["valid_seconds"] = round(time.time() - t0)
         log(row)
         score = row["valid"].get("pick", row["valid"]["mean_sdr"])
@@ -344,11 +364,26 @@ def main():
         # A score on the new set now, so its curve starts where the training is, not 1000 steps on.
         log({"step": step, "event": "new held-out set", **new_set})
         run_valid()
+    if step == 0 and not ckpt:
+        # live2: where the run starts from, on exactly its own checks: the guard (the file model) once, and the
+        # starting weights as step 0, so every later row compares with both.
+        if guard is not None:
+            ref = {"model": str(args.guard), "valid": validate(guard, valid, skip=skip)}
+            if synth:
+                ref["valid"].update(synth_scores(guard, synth, skip=skip))
+            if realsong:
+                ref["valid"].update({f"real_{k}": v for k, v in validate(guard, realsong, skip=skip).items()
+                                     if not k.startswith("hardstyle")})
+            guard.eval()
+            log({"step": 0, "event": "reference: the guard", **ref})
+        if init:
+            run_valid()
 
     net.train()
     last_save = time.time()
-    run_loss = run_l1 = run_spec = run_guard = 0.0
+    run_loss = run_l1 = run_spec = run_guard = run_hat = 0.0
     seen = n_guard = 0
+    d_i = STEMS.index("drums")
     t_data = t_step = 0.0
     t_report = time.time()
     skipped = saved_bad = 0
@@ -370,15 +405,22 @@ def main():
         m, s = normalised(mix, stems)
         est = net(m)
         loss, parts = stems_loss(est, s)
-        if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples
-            keep = batch[2].to(dev) > 0.5
+        if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples (live2: more)
+            keep = batch[2].to(dev) > (0.5 if args.guard_real else 0.9)
             if keep.any():
                 with torch.no_grad():
-                    g_syn = guard(m[keep])[:, s_i:s_i + 1]
-                g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g_syn)
+                    g = guard(m[keep])
+                if args.guard_lanes == "all":
+                    g_loss, _ = stems_loss(est[keep], g)
+                else:
+                    g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g[:, s_i:s_i + 1])
                 loss = loss + args.guard_weight * g_loss
                 run_guard += float(g_loss.detach())
                 n_guard += 1
+        if args.hat_loss > 0:  # live2: the drums' top end stays in the drum lane
+            h_loss = hat_loss(est[:, d_i], s[:, d_i])
+            loss = loss + args.hat_loss * h_loss
+            run_hat += float(h_loss.detach())
         opt.zero_grad(set_to_none=True)
         loss.backward()
         grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.clip)
@@ -407,6 +449,7 @@ def main():
             row = {"step": step, "loss": round(run_loss / seen, 5), "l1": round(run_l1 / seen, 5),
                    "stft": round(run_spec / seen, 5), "lr": float(f"{lr_at(step, args):.3g}"),
                    **({"guard": round(run_guard / max(n_guard, 1), 5)} if guard is not None else {}),
+                   **({"hat": round(run_hat / seen, 5)} if args.hat_loss > 0 else {}),
                    "grad": round(float(grad), 3), "skipped": skipped, "s_per_step": round(wall / seen, 2),
                    "data_wait": round(t_data / seen, 2), "net": round(t_step / seen, 2),
                    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -415,7 +458,7 @@ def main():
             (out / "status.json").write_text(json.dumps({
                 **row, "steps": args.steps, "best_mean_sdr": best,
                 "eta_hours": round((args.steps - step) * per / 3600, 1)}, indent=1) + "\n")
-            run_loss = run_l1 = run_spec = run_guard = 0.0
+            run_loss = run_l1 = run_spec = run_guard = run_hat = 0.0
             seen = n_guard = 0
             t_data = t_step = 0.0
             t_report = time.time()

@@ -25,7 +25,8 @@ TAU = 1e-3
 class MixStream(IterableDataset):
     """An endless stream of (mix (C, N), stems (S, C, N)) float32 tensors; with `flags` (v11) also a guard
     flag per example: 1.0 for an ordinary example, 0.0 for one built from what the base model never trained on
-    (an EDM-processed vocal, a horn beside the vocal, the formant-lead contrast), where the synth guard stays off."""
+    (an EDM-processed vocal, a horn beside the vocal, the formant-lead contrast), where the synth guard stays off.
+    A real song with none of those is 0.75 (live2): v11's guard (> 0.9) skips it, live2's --guard-real takes it."""
 
     def __init__(self, root, cfg: MixConfig, seed: int, flags: bool = False):
         self.root, self.cfg, self.seed, self.flags = root, cfg, seed, flags
@@ -41,8 +42,9 @@ class MixStream(IterableDataset):
         while True:
             ex = mixer.example(rng)
             if self.flags:
-                new = any(ex.info.get(k) for k in ("edm_vocal", "horn", "contrast", "real_song"))
-                yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems), torch.tensor(0.0 if new else 1.0)
+                new = any(ex.info.get(k) for k in ("edm_vocal", "horn", "contrast"))
+                flag = 0.0 if new else 0.75 if ex.info.get("real_song") else 1.0
+                yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems), torch.tensor(flag)
             else:
                 yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems)
 
@@ -169,9 +171,9 @@ def leak_set(root, seconds: float, count: int, seed: int) -> dict:
 
 
 @torch.no_grad()
-def leak_scores(net, leak: dict, batch: int = 4) -> dict:
+def leak_scores(net, leak: dict, batch: int = 4, skip: int = 0) -> dict:
     """Per kind in `leak`: the share (%) of the model's output between 0.3 and 16 kHz that lands in
-    the vocals lane, over all its clips."""
+    the vocals lane, over all its clips (after the first `skip` samples: see validate)."""
     net.eval()
     dev = next(net.parameters()).device
     out = {}
@@ -179,7 +181,7 @@ def leak_scores(net, leak: dict, batch: int = 4) -> dict:
     for name, clips in leak.items():
         energy = torch.zeros(len(STEMS), dtype=torch.float64)
         for i in range(0, len(clips), batch):
-            est = net(clips[i:i + batch].to(dev)).float()
+            est = net(clips[i:i + batch].to(dev)).float()[..., skip:]
             spec = torch.fft.rfft(est, dim=-1).abs().square()
             f = torch.fft.rfftfreq(est.shape[-1], 1 / RATE).to(dev)
             band = (f >= 300) & (f < 16000)
@@ -265,11 +267,12 @@ def _top(x: torch.Tensor, lo: float = 6000.0, hi: float = 16000.0) -> torch.Tens
 
 
 @torch.no_grad()
-def synth_scores(net, data: dict, batch: int = 4) -> dict:
+def synth_scores(net, data: dict, batch: int = 4, skip: int = 0) -> dict:
     """On synth_set: the synth lane's SDR against the real part (floored, as validate's), and the share
     (%) of the part's band (0.2-8 kHz) the model leaves in the synth lane when it plays alone. With the
     beat's drums in the set (v8): "drums_top_sdr", the drum lane's SDR in 6-16 kHz over the whole set,
-    and "hats_in_synth", how much of the drums' 6-16 kHz energy the synth lane wrongly holds (%)."""
+    and "hats_in_synth", how much of the drums' 6-16 kHz energy the synth lane wrongly holds (%).
+    All after the first `skip` samples of each clip (see validate)."""
     net.eval()
     dev = next(net.parameters()).device
     s, d = STEMS.index("synth"), STEMS.index("drums")
@@ -277,14 +280,16 @@ def synth_scores(net, data: dict, batch: int = 4) -> dict:
     top_ref = top_err = hat_leak = 0.0
     for i in range(0, len(data["mix"]), batch):
         mix, ref = data["mix"][i:i + batch], data["synth"][i:i + batch]
-        est = net(mix.to(dev)).float().cpu()
+        est = net(mix.to(dev)).float().cpu()[..., skip:]
+        alone_in = ref
+        mix, ref = mix[..., skip:], ref[..., skip:]
         sdr.append(floored_sdr(est[:, s:s + 1], ref.unsqueeze(1), mix)[:, 0])
         if "drums" in data:
-            dr = _top(data["drums"][i:i + batch])
+            dr = _top(data["drums"][i:i + batch][..., skip:])
             top_ref += float(dr.abs().square().sum())
             top_err += float((_top(est[:, d]) - dr).abs().square().sum())
             hat_leak += float((_top(est[:, s]) - _top(ref)).abs().square().sum())
-        est = net(ref.to(dev)).float()
+        est = net(alone_in.to(dev)).float()[..., skip:]
         spec = torch.fft.rfft(est, dim=-1).abs().square()
         f = torch.fft.rfftfreq(est.shape[-1], 1 / RATE).to(dev)
         alone += spec[..., (f >= 200) & (f < 8000)].sum((0, 2, 3)).double().cpu()
@@ -319,6 +324,20 @@ def stems_loss(est: torch.Tensor, ref: torch.Tensor) -> tuple[torch.Tensor, dict
     return time + spec, {"l1": float(time.detach()), "stft": float(spec.detach())}
 
 
+def hat_loss(est: torch.Tensor, ref: torch.Tensor, lo: float = 6000.0, hi: float = 16000.0) -> torch.Tensor:
+    """live2: L1 between the 6-16 kHz STFT magnitudes (hats, cymbals, a snare's crack) of one lane, est and ref
+    (B, C, N). live1's drum lane held 38 % of the app's hats against SpectraGateV11's 46 %: the rest went to
+    synth. The magnitude is _mag's (safe gradient)."""
+    w = torch.hann_window(2048, device=est.device)
+    band = (torch.fft.rfftfreq(2048, 1 / RATE) >= lo) & (torch.fft.rfftfreq(2048, 1 / RATE) < hi)
+
+    def mag(x):
+        z = torch.stft(x.reshape(-1, x.shape[-1]), 2048, 512, window=w, return_complex=True)[:, band.to(x.device)]
+        return (torch.view_as_real(z).square().sum(-1) + 1e-12).sqrt()
+
+    return (mag(est) - mag(ref)).abs().mean()
+
+
 def floored_sdr(est: torch.Tensor, ref: torch.Tensor, mix: torch.Tensor, tau: float = TAU) -> torch.Tensor:
     """Per example and stem, in dB: est, ref (B, S, C, N), mix (B, C, N) -> (B, S).
 
@@ -331,21 +350,26 @@ def floored_sdr(est: torch.Tensor, ref: torch.Tensor, mix: torch.Tensor, tau: fl
 
 
 @torch.no_grad()
-def validate(net, data: dict, batch: int = 4) -> dict:
+def validate(net, data: dict, batch: int = 4, skip: int = 0) -> dict:
     """Scores on the held-out set: per stem, over the examples where it plays, the model's SDR and
     what "all of the mix is this stem" would score (the number to beat). Also the mean over the
-    generated hardstyle songs alone."""
+    generated hardstyle songs alone.
+
+    `skip` (live2): score only after the first `skip` samples of each example. A causal model run on a clip
+    starts it with no past, which it never has on a stream; with a warm-up in front it is scored as it runs
+    (train/STEMS.md, "live1 result", measured fairly)."""
     net.eval()
     dev = next(net.parameters()).device
     sdr, base = [], []
     for i in range(0, len(data["mix"]), batch):
         mix, stems = data["mix"][i:i + batch], data["stems"][i:i + batch]
         with torch.no_grad():
-            est = net(mix.to(dev)).cpu()
+            est = net(mix.to(dev)).cpu()[..., skip:]
+        mix, stems = mix[..., skip:], stems[..., skip:]
         sdr.append(floored_sdr(est, stems, mix))
         base.append(floored_sdr(mix.unsqueeze(1).expand_as(stems), stems, mix))
     sdr, base = torch.cat(sdr), torch.cat(base)
-    playing = data["stems"].square().sum((-2, -1)) > 1e-8
+    playing = data["stems"][..., skip:].square().sum((-2, -1)) > 1e-8
     out: dict = {}
     means = []
     for j, s in enumerate(STEMS):

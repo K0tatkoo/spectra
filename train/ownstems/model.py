@@ -49,6 +49,9 @@ class ModelConfig:
     # 1024 samples past a frame's middle: with the inverse STFT's overlap, about 46 ms of latency in all.
     causal: bool = False
     context: int = 0
+    # live2: frames the FIRST block's time attention may also look ahead (the other blocks stay causal, so the
+    # look-ahead does not add up through the stack). Each frame of it adds a hop (11.6 ms) of latency.
+    ahead: int = 0
 
     @staticmethod
     def preset(name: str) -> "ModelConfig":
@@ -113,53 +116,73 @@ class Attention(nn.Module):
         x = x + self.proj(y.transpose(1, 2).reshape(n, l, d))
         return x + self.ff(self.norm2(x))
 
-    def stream(self, x: torch.Tensor, cache: dict, context: int) -> torch.Tensor:  # (N, L, D): the next L frames
+    def stream(self, x: torch.Tensor, cache: dict, context: int, ahead: int = 0,
+               flush: bool = False) -> torch.Tensor:  # (N, L, D): the next L frames
         """Causal attention over the next frames of a stream, the earlier frames' keys and values kept in `cache`
-        (before rotation: positions count from the oldest one kept, so they stay as small as in training)."""
+        (before rotation: positions count from the oldest one kept, so they stay as small as in training).
+
+        With `ahead` (the first block of a look-ahead model) a frame is answered only once `ahead` later frames
+        have come in: the call returns the frames it can answer, oldest first (none at the very start), and keeps
+        the rest waiting in the cache. `flush` answers those at the end of the stream with what future there is,
+        as the network does at the end of a chunk."""
         n, l, d = x.shape
-        q, k, v = self.qkv(self.norm1(x)).view(n, l, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
-        if "k" in cache:
-            k, v = torch.cat([cache["k"], k], 2), torch.cat([cache["v"], v], 2)
-        m = k.shape[2]
-        past = m - l
-        cis = self.rot(m, x.device)
-        back = torch.arange(past, m, device=x.device)[:, None] - torch.arange(m, device=x.device)[None, :]
-        y = F.scaled_dot_product_attention(rope(q, cis[past:]), rope(k, cis), v, attn_mask=(back >= 0) & (back < context))
-        keep = max(0, m - (context - 1))  # the next frame reaches context - 1 back (a negative start would wrap)
+        if l:
+            q, k, v = self.qkv(self.norm1(x)).view(n, l, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
+            if "k" in cache:
+                k, v = torch.cat([cache["k"], k], 2), torch.cat([cache["v"], v], 2)
+                q, x = torch.cat([cache["q"], q], 2), torch.cat([cache["x"], x], 1)
+        else:
+            q, k, v, x = cache["q"], cache["k"], cache["v"], cache["x"]
+        m, p = k.shape[2], q.shape[2]   # keys kept; frames waiting for an answer (the newest p of them)
+        a = p if flush else max(0, p - ahead)
+        first = m - p                   # the oldest waiting frame, as an index into the kept keys
+        keep = max(0, first + a - (context - 1))  # the next frame to answer reaches context - 1 back
         cache["k"], cache["v"] = k[:, :, keep:], v[:, :, keep:]
-        x = x + self.proj(y.transpose(1, 2).reshape(n, l, d))
+        cache["q"], cache["x"] = q[:, :, a:], x[:, a:]
+        if a == 0:
+            return x[:, :0]
+        cis = self.rot(m, x.device)
+        back = torch.arange(first, first + a, device=x.device)[:, None] - torch.arange(m, device=x.device)[None, :]
+        y = F.scaled_dot_product_attention(rope(q[:, :, :a], cis[first:first + a]), rope(k, cis), v,
+                                           attn_mask=(back >= -ahead) & (back < context))
+        x = x[:, :a] + self.proj(y.transpose(1, 2).reshape(n, a, d))
         return x + self.ff(self.norm2(x))
 
 
-def causal_mask(t: int, context: int, device) -> torch.Tensor:
-    """(t, t) bool, True where frame i may attend to frame j: j <= i, and less than `context` frames back."""
+def causal_mask(t: int, context: int, device, ahead: int = 0) -> torch.Tensor:
+    """(t, t) bool, True where frame i may attend to frame j: j <= i + ahead, and less than `context` frames back."""
     i = torch.arange(t, device=device)
     back = i[:, None] - i[None, :]
-    allowed = back >= 0
+    allowed = back >= -ahead
     if context > 0:
         allowed &= back < context
     return allowed
 
 
 class Block(nn.Module):
-    def __init__(self, cfg: ModelConfig):
+    def __init__(self, cfg: ModelConfig, ahead: int = 0):
         super().__init__()
         self.cfg = cfg
+        self.ahead = ahead  # frames this block's time attention looks ahead (a live model's first block)
         self.time = Attention(cfg.dim, cfg.heads, cfg.ffn)
         self.band = Attention(cfg.dim, cfg.heads, cfg.ffn)
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:  # (B, K, T, D)
         b, k, t, d = h.shape
-        mask = causal_mask(t, self.cfg.context, h.device) if self.cfg.causal else None
+        mask = causal_mask(t, self.cfg.context, h.device, self.ahead) if self.cfg.causal else None
         h = self.time(h.reshape(b * k, t, d), mask).view(b, k, t, d)
         h = h.transpose(1, 2).reshape(b * t, k, d)
         h = self.band(h).view(b, t, k, d).transpose(1, 2)
         return h.contiguous()
 
-    def stream(self, h: torch.Tensor, cache: dict, context: int) -> torch.Tensor:  # (B, K, T, D): the next T frames
+    def stream(self, h: torch.Tensor, cache: dict, context: int,
+               flush: bool = False) -> torch.Tensor:  # (B, K, T, D): the next T frames in, the frames answered out
         b, k, t, d = h.shape
-        h = self.time.stream(h.reshape(b * k, t, d), cache, context).view(b, k, t, d)
-        h = h.transpose(1, 2).reshape(b * t, k, d)
+        h = self.time.stream(h.reshape(b * k, t, d), cache, context, self.ahead, flush)
+        t = h.shape[1]
+        if t == 0:  # a look-ahead block still waiting for the frames it needs
+            return h.view(b, k, 0, d)
+        h = h.view(b, k, t, d).transpose(1, 2).reshape(b * t, k, d)
         h = self.band(h).view(b, t, k, d).transpose(1, 2)
         return h.contiguous()
 
@@ -172,7 +195,7 @@ class StemsNet(nn.Module):
         per_bin = cfg.channels * 2  # real and imaginary of each channel
         self.enc = nn.ModuleList(
             nn.Sequential(nn.RMSNorm((b - a) * per_bin), nn.Linear((b - a) * per_bin, cfg.dim)) for a, b in self.edges)
-        self.blocks = nn.ModuleList(Block(cfg) for _ in range(cfg.blocks))
+        self.blocks = nn.ModuleList(Block(cfg, cfg.ahead if i == 0 else 0) for i in range(cfg.blocks))
         self.dec = nn.ModuleList(
             nn.Sequential(nn.RMSNorm(cfg.dim), nn.Linear(cfg.dim, cfg.head_hidden), nn.Tanh(),
                           nn.Linear(cfg.head_hidden, 2 * (b - a) * per_bin * cfg.stems), nn.GLU(-1))
@@ -263,6 +286,7 @@ def separate_streaming(net: StemsNet, mix: torch.Tensor, block: int = 64, **_) -
     Latency: frame t is centred on sample t·hop and needs the samples up to t·hop + n_fft/2, and output sample i
     is finished by the frames up to (i + n_fft/2) / hop, so each output sample is made from the music before it
     and n_fft samples after it (2048: 46 ms). Only the song's first n_fft/2 samples see reflect padding.
+    A look-ahead model (cfg.ahead) answers frame t once frame t + ahead is in: ahead × hop more (4: 93 ms).
 
     The level: the network's input is the spectrum over the standard deviation of the last 4 s received (in
     training, of the whole 4 s chunk), and the masks go onto the spectrum as it is. The encoder's RMSNorm
@@ -281,20 +305,32 @@ def separate_streaming(net: StemsNet, mix: torch.Tensor, block: int = 64, **_) -
     est_all = torch.zeros(cfg.stems, c, spec.shape[1], t_all, dtype=spec.dtype)
     caches = [{} for _ in net.blocks]
     half, past = cfg.n_fft // 2, 4 * RATE
-    for t0 in range(0, t_all, block):
-        t1 = min(t_all, t0 + block)
-        end = min(n, (t1 - 1) * cfg.hop + half)  # the samples received when the block's last frame is complete
-        scale = mix[:, max(0, end - past):end].std().clamp_min(1e-5).item()
-        sp = spec[..., t0:t1]
-        feats = torch.view_as_real(sp / scale).permute(2, 1, 0, 3)[None]  # (1, T, F, C, 2)
-        t = t1 - t0
-        h = torch.stack([enc(feats[:, :, a:e].reshape(1, t, -1)) for enc, (a, e) in zip(net.enc, net.edges)], 1)
+    done = 0  # frames answered so far (behind the frames received by the first block's look-ahead)
+
+    def answer(h: torch.Tensor, flush: bool = False):
+        nonlocal done
         for blk, cache in zip(net.blocks, caches):
-            h = blk.stream(h, cache, context)
+            h = blk.stream(h, cache, context, flush)
+            if h.shape[2] == 0:  # the first block is still waiting for its look-ahead: nothing to pass on yet
+                return
+        t = h.shape[2]
+        sp = spec[..., done:done + t]
         masks = [dec(h[:, i]).view(1, t, e - a, c, 2, cfg.stems) for i, (dec, (a, e)) in enumerate(zip(net.dec, net.edges))]
         mask = torch.cat(masks, 2).permute(0, 5, 3, 2, 1, 4).contiguous()[0]  # (S, C, F, T, 2)
         est = torch.view_as_complex(mask) * sp.unsqueeze(0)
         est = est + (sp.unsqueeze(0) - est.sum(0, keepdim=True)) / cfg.stems
-        est_all[..., t0:t1] = est.cpu()
+        est_all[..., done:done + t] = est.cpu()
+        done += t
+
+    for t0 in range(0, t_all, block):
+        t1 = min(t_all, t0 + block)
+        end = min(n, (t1 - 1) * cfg.hop + half)  # the samples received when the block's last frame is complete
+        scale = mix[:, max(0, end - past):end].std().clamp_min(1e-5).item()
+        feats = torch.view_as_real(spec[..., t0:t1] / scale).permute(2, 1, 0, 3)[None]  # (1, T, F, C, 2)
+        t = t1 - t0
+        answer(torch.stack([enc(feats[:, :, a:e].reshape(1, t, -1)) for enc, (a, e) in zip(net.enc, net.edges)], 1))
+    if done < t_all:  # the song's last frames: what future there is (the network does the same at a chunk's end)
+        answer(torch.zeros(1, len(net.edges), 0, cfg.dim, device=dev, dtype=real), flush=True)
+    assert done == t_all, (done, t_all)
     win = torch.hann_window(cfg.n_fft, dtype=real)
     return torch.stack([torch.istft(e, cfg.n_fft, cfg.hop, window=win, length=n) for e in est_all])  # a stem at a time
