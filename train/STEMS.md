@@ -2030,9 +2030,33 @@ owner).**
     is the same as for V11: the kick's sub goes to bass by the owner's
     convention. The relabelled 5.5 is not the same contest as StemgenRT's
     4.5 either, so it is no claim that live1 wins.
-- *What being live costs, in short:* 0.3 dB on the held-out mix, 0.1 dB on
-  MUSDB, and 1.2–1.3 dB on real ccMixter songs (5.1 → 3.8). The real songs
-  are the number to watch.
+- *What being live costs, in short (corrected below):* the training check
+  said 0.3 dB on the held-out mix and 1.2–1.3 dB on real ccMixter songs
+  (5.1 → 3.8). MUSDB says 0.1 dB.
+- *Measured fairly (2026-12-06, `fair_score.py` in the live1 run folder):*
+  - Training's check runs the net on 6 s clips. A causal model therefore
+    starts every clip with no past, which it never has in use: a stream
+    always holds 2.97 s.
+  - The re-score uses 12 s clips of the same held-out songs and scores only
+    the middle 6 s. There live1 has its full past and V11 at least 3 s each
+    way. Both run as deployed: V11 chunked, live1 streamed frame by frame.
+  - The 6 s numbers repeat exactly (V11 8.29 / 5.09, live1 7.96 / 3.85), so
+    the sets are the run's own.
+
+| middle 6 s of 12, deployed, dB | vocals | synth | other | bass | drums | mean |
+|---|---|---|---|---|---|---|
+| held-out mixes: SpectraGateV11 | 7.23 | 5.52 | 3.68 | 12.76 | 9.19 | 7.68 |
+| held-out mixes: live1 final | 7.19 | 5.89 | 3.44 | 12.89 | 9.21 | 7.72 |
+| real ccMixter songs: SpectraGateV11 | — | -1.18 | 4.62 | 8.52 | 2.25 | 3.55 |
+| real ccMixter songs: live1 final | — | -2.72 | 4.25 | 8.15 | 1.82 | 2.88 |
+
+  - On generated mixes, being live costs nothing. On real songs it costs
+    0.7 dB, nearly all of it in synth (−1.5 dB) and drums (−0.4). That
+    matches the hats sliding into synth.
+  - The real set is only 24 clips. The 12 s clips are other crops than the
+    6 s ones, so compare models within one row pair, not across the tables.
+  - The cold start also skewed the run's own choices: best.pt was picked on
+    6 s cold-start scores.
 - *The measurements* (`C:\stems-runs\live1\*.txt`, 24 songs, against the
   app = StemgenRT + the synth splitter):
   - Hats: where the app's drums carry 6–16 kHz, live1's drum lane takes 38 %
@@ -2057,6 +2081,9 @@ owner).**
     page.
   - `listen-live1`, port 8785: the same with best.pt.
   - `listen-v11f-vs-live1f`, port 8786: what being live costs.
+  - `listen-app-v11f-live1f`, port 8787: all three on one page
+    (`compare_listen.py --also`), each lane flipped app → SpectraGateV11 →
+    live1 final at the same moment.
 - *Next:* the owner's ear on the app page. If live1 wins, it goes to the
   iPhone's mic and other-apps input as a streaming ONNX ("live1: the first
   live model" above, *On the phone*).
