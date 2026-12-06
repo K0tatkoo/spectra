@@ -1997,6 +1997,70 @@ StemgenRT, which the owner found poor in a test on the iPhone.
   - If it is too heavy: fewer blocks, or a narrower model distilled from
     live1.
 
+**live1 result (run finished 2026-12-06; measured, not yet heard by the
+owner).**
+- *The run:* all 200,000 steps in one go from 00:37 on 2026-12-05, with no
+  restarts. Training ended 18:46 on 2026-12-06, and "all done" (renders,
+  pages, measurements, MUSDB twice) came at 21:12.
+  - best.pt is step 168,000 (pick 9.14). The last weights (live1f) are
+    within 0.1 dB of it on every set, so the two are one model for any
+    decision.
+  - Held-out mean climbed all the way: 6.1 dB at 1k, 7.2 at 40k, 7.7 at
+    100k, 7.97 at 160k, flat after. The causal mask alone had started it
+    at 4.8.
+- *Held-out sets (dB):*
+
+| | vocals | synth | other | bass | drums | mean | hardstyle | real songs |
+|---|---|---|---|---|---|---|---|---|
+| SpectraGateV11 (looks 4 s both ways) | 7.1 | 7.6 | 3.8 | 14.1 | 8.7 | 8.3 | 9.8 | 5.1 |
+| live1 best (168k) | 6.63 | 7.30 | 3.53 | 13.85 | 8.57 | 7.98 | 9.62 | 3.76 |
+| live1 final (200k) | 6.62 | 7.25 | 3.46 | 13.90 | 8.58 | 7.96 | 9.66 | 3.85 |
+
+  The synth guard held: guard synth 12.2 dB, synth alone 23.1 dB.
+- *MUSDB18-HQ test, 50 songs (SDR, dB):*
+
+| | vocals | drums | bass | other | mean | relabelled mean |
+|---|---|---|---|---|---|---|
+| SpectraGateV11 | 5.43 | 1.16 | -0.87 | 3.57 | 2.32 | 5.78 |
+| live1 final | 5.43 | 1.04 | -0.94 | 3.31 | 2.21 | 5.47 |
+| live1 best | 5.36 | 1.03 | -0.96 | 3.22 | 2.16 | 5.38 |
+
+  - Being live costs 0.1 dB on the benchmark: vocals are equal.
+  - It is still under the published ~4.5 dB for live StemgenRT. The reason
+    is the same as for V11: the kick's sub goes to bass by the owner's
+    convention. The relabelled 5.5 is not the same contest as StemgenRT's
+    4.5 either, so it is no claim that live1 wins.
+- *What being live costs, in short:* 0.3 dB on the held-out mix, 0.1 dB on
+  MUSDB, and 1.2–1.3 dB on real ccMixter songs (5.1 → 3.8). The real songs
+  are the number to watch.
+- *The measurements* (`C:\stems-runs\live1\*.txt`, 24 songs, against the
+  app = StemgenRT + the synth splitter):
+  - Hats: where the app's drums carry 6–16 kHz, live1's drum lane takes 38 %
+    and synth 45 %. V11 had 46 % and 39 %. Without the look-ahead, more
+    hats slide into synth. Worst: Warface "Come With Me" (11 % vs V11's 35 %)
+    and "In The Cold" (17 % vs 40 %).
+  - Drum onsets follow the app's a little less tightly: 0.64 against V11's
+    0.66.
+  - The kick's sub stays in the bass lane: 0.7 dB under the mix's sub at the
+    hit, where the app's bass drops 3.6 dB.
+  - Vocals take less of the vocal band than in the app: 38 % of it against
+    the app's 50 % (V11 39 %). In 39 % of the frames where the app's vocals
+    play, live1's vocals are more than 6 dB lower, and 71 % of that band
+    then sits in synth.
+  - Synth: level matches the app's (+0.1 dB). 19 % of the app's synth
+    frames are more than 6 dB under it. The weakest songs are the non-EDM
+    ones (In the Air Tonight, The Doo Bop Song).
+  - Bands: bass takes 99 % under 120 Hz. Synth takes 59–78 % of every band
+    above 500 Hz. Both checkpoints split the bands the same way.
+- *Pages* (on the Mac, `~/stems-listen`, `.claude/launch.json`):
+  - `listen-live1f`, port 8784: the app today vs live1 final. THE decision
+    page.
+  - `listen-live1`, port 8785: the same with best.pt.
+  - `listen-v11f-vs-live1f`, port 8786: what being live costs.
+- *Next:* the owner's ear on the app page. If live1 wins, it goes to the
+  iPhone's mic and other-apps input as a streaming ONNX ("live1: the first
+  live model" above, *On the phone*).
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
