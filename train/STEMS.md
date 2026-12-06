@@ -2088,6 +2088,51 @@ owner).**
   iPhone's mic and other-apps input as a streaming ONNX ("live1: the first
   live model" above, *On the phone*).
 
+**live2: two fine-tunes of live1 final (the owner's go 2026-12-06, "Yes,
+start live2").** They aim at what live1 does worse than SpectraGateV11 when
+measured fairly: real songs (−0.7 dB), mostly synth and drums, with the hats
+sliding into synth.
+- *What is new in both* (commit c9c3818):
+  - *Real songs in training at last.* live1 kept v11's recipe, which has
+    none (v10's real songs made the synth quiet and were rolled back). Now
+    real_song 0.15.
+  - *SpectraGateV11 as the teacher on all five lanes, and on real songs
+    too* (`--guard-lanes all --guard-real`, weight 0.5). In v11 and live1 it
+    held only the synth lane, on ordinary examples. It is what should keep
+    v10's failure away: real songs may not pull the synth down past V11's.
+  - *A hat loss* (`--hat-loss 0.5`): L1 on the drum lane's 6–16 kHz STFT
+    magnitudes. At weight 1 it was a third of the loss in the smoke test, so
+    0.5, about 15 %.
+  - *Fair checks* (`--valid-warm`, the default for a causal model): every
+    check clip has 3 s of warm-up in front that is not scored. At a fresh
+    start the guard (V11) and the starting weights (live1 final) are scored
+    first on the very same sets, so every later row compares with both.
+  - The pick adds the real-song mean (`--realsong-weight 0.5`) and the
+    drums' top end on the synth check (`--hat-weight 0.2`).
+- *The two runs* (`tools/desktop-run-live2.cmd`, the task "Spectra stems
+  live2", 30,000 steps at 1e-4 each, ~6.7 h at 0.8 s a step):
+  - **live2a**: no look-ahead, 46 ms of latency, as live1.
+  - **live2b**: the same plus `--ahead 4`. The first block's time attention
+    may look 4 frames ahead; the other seven stay causal, so the look-ahead
+    does not add up through the stack. Latency 2048 + 4 × 512 samples =
+    93 ms. The stream answers a frame once the 4 after it are in, and at the
+    end of a song with what is there, as the network does at a chunk's end.
+  - `check_live.py --ahead 4` (CPU): nothing reaches further back than
+    4096 samples (5e-7), the stream equals the network (2e-6), frame by
+    frame equals 64 frames (5e-7), and with random weights a change shows
+    between 4096 and 2048 samples back (5.5e-4, against 2.7e-7 without the
+    look-ahead). live1's weights barely use the new keys (they never saw
+    them), so the training has to teach it.
+  - On the GPU, check 2 (stream vs network) differs by 1.6e-3, with the old
+    code too. The attention kernels differ there. The CPU is the reference.
+- *After each:* renders of the 24 songs (final and best), a page app /
+  live1 final / the run's final (`listen-app-live1f-live2af`, `…-live2bf`),
+  the measurements, and MUSDB18-HQ for the final weights. At the end, a page
+  live2a vs live2b (`listen-live2a-vs-live2b`).
+- *Decide by:* the real-song mean and synth on the warm-up checks, the hats
+  in the drum lane (drum_where), and the owner's ear. live2b's look-ahead
+  costs 46 ms more; it has to buy something audible.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
