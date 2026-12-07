@@ -64,6 +64,35 @@ public enum SongStyle: String, CaseIterable, Codable, Sendable {
 }
 
 /// The model that separates the mic and other apps, live, on the Stems page.
+/// How tall each Stems lane is drawn, against the loudest lane. iOS only.
+public enum LaneHeights: String, CaseIterable, Codable, Sendable {
+    /// By the square root of its loudness: a lane 20 dB under the loudest is drawn a third as tall, leftovers
+    /// 40 dB under a tenth. The default since 2026-12-07: under a loud 808, a guitar 20 dB down was drawn a tenth
+    /// as tall by its real loudness and read as nothing (the owner, on a rawstyle intro).
+    case gentle = "GENTLE"
+    /// By its loudness: 20 dB under the loudest lane is a tenth as tall.
+    case real = "REAL"
+    /// Every lane full height, scaled to its own peak: a faint leftover looks as big as the kick.
+    case full = "FULL"
+
+    public var label: String {
+        switch self {
+        case .gentle: "Gentle"
+        case .real: "Real loudness"
+        case .full: "Full height"
+        }
+    }
+
+    /// The share of its full height a lane is drawn at, `dbUnderTop` (≤ 0) under the loudest lane.
+    public func scale(_ dbUnderTop: Double) -> Float {
+        switch self {
+        case .gentle: Float(pow(10, min(dbUnderTop, 0) / 40))
+        case .real: Float(pow(10, min(dbUnderTop, 0) / 20))
+        case .full: 1
+        }
+    }
+}
+
 public enum LiveStemEngine: String, CaseIterable, Codable, Sendable {
     /// Spectra's own live model (live2a, trained on clean data): five stems, synth included, 46 ms behind the sound.
     case gate = "GATE"
@@ -537,9 +566,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var liveStemEngine: LiveStemEngine = .gate
     /// The kind of music playing, for the SpectraGate models (`SongStyle`). iOS only.
     public var songStyle: SongStyle = .any
-    /// Draw each Stems lane at its real loudness (against the loudest lane), with its level under the mix beside
-    /// its name, rather than every lane scaled to full height. Off, a faint leftover looks as big as the kick.
-    public var stemTrueLevel: Bool = true
+    /// How tall each Stems lane is drawn against the loudest lane (`LaneHeights`); its level under the mix is
+    /// beside its name either way. Replaces the on/off "real loudness" (stemTrueLevel), whose stored value is ignored.
+    public var laneHeights: LaneHeights = .gentle
     /// The lanes' colour preset.
     public var stemColors: StemColors = .spectra
     public var nesRegion: Nes2A03.Region = .ntsc

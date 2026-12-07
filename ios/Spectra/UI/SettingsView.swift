@@ -168,7 +168,9 @@ struct SettingsView: View {
                     Picker("Song style", selection: $model.settings.songStyle) {
                         ForEach(SongStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    Toggle("Lanes at their real loudness", isOn: $model.settings.stemTrueLevel)
+                    Picker("Lane heights", selection: $model.settings.laneHeights) {
+                        ForEach(LaneHeights.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Picker("Lane colours", selection: $model.settings.stemColors) {
                         ForEach(StemColors.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
@@ -193,7 +195,9 @@ struct SettingsView: View {
                         + "Spectra's own models what kind of music is playing, since they cannot tell: Electronic moves most "
                         + "of Instruments into Synth, Band & acoustic most of Synth into Instruments, and with either model "
                         + "the Bass/808 lane keeps only the bass itself, below about a kilohertz. Changing it separates a "
-                        + "file again.")
+                        + "file again. Lane heights: Gentle draws a lane 20 dB under the loudest a third as tall, so a "
+                        + "quieter part under a loud bass still shows; Real loudness a tenth; Full height draws every lane "
+                        + "as tall as it goes, faint leftovers included.")
                 }
 
                 Section {

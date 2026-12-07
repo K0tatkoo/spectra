@@ -625,9 +625,10 @@ final class VizPainter {
         let body = CGRect(x: area.minX, y: area.minY + headerH, width: area.width, height: area.height - footerH - headerH)
         let gap: CGFloat = 8
         let laneH = (body.height - gap * CGFloat(lanes.count - 1)) / CGFloat(lanes.count)
-        // Real loudness: each lane's height follows its level against the loudest lane, and the readout says how
-        // far under the whole mix it sits (the lanes sum to the mix; their powers, near enough, too). Every lane
-        // scaled to full height made faint leftovers look as big as the kick.
+        // Each lane's height follows its level against the loudest lane (`LaneHeights`: gently by default, so a
+        // part 20 dB down still shows), and the readout says how far under the whole mix it sits (the lanes sum to
+        // the mix; their powers, near enough, too). Every lane scaled to full height made faint leftovers look as
+        // big as the kick.
         let levels = lanes.map { Double($0.trace.levelDb) }
         let topDb = levels.max() ?? 0
         let mixDb = 10 * log10(max(levels.reduce(0) { $0 + pow(10, $1 / 10) }, 1e-12))
@@ -635,7 +636,7 @@ final class VizPainter {
         for (i, lane) in lanes.enumerated() {
             let r = CGRect(x: body.minX, y: y, width: body.width, height: laneH)
             let db = Double(lane.trace.levelDb)
-            let amp: Float = s.stemTrueLevel ? Float(pow(10, (db - topDb) / 20)) : 1
+            let amp = s.laneHeights.scale(db - topDb)
             let under = Int((db - mixDb).rounded())
             let level = lane.trace.mode == .quiet ? nil : "\(under == 0 ? 0 : under) dB"
             drawScopeLane(ctx, r, lane.name, lane.trace, palette.stemColor(lane.slot, s.stemColors), amplitude: amp, level: level)

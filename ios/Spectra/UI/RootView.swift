@@ -459,6 +459,12 @@ private struct StemHoldToggles: View {
                         }
                     }
                 }
+                Section("Lane heights") {
+                    ForEach(LaneHeights.allCases, id: \.self) { h in
+                        Toggle(h.label, isOn: Binding(get: { model.settings.laneHeights == h },
+                                                      set: { if $0 { model.settings.laneHeights = h } }))
+                    }
+                }
                 Section("Lane colours") {
                     ForEach(StemColors.allCases, id: \.self) { preset in
                         Toggle(isOn: Binding(get: { model.settings.stemColors == preset },
