@@ -81,6 +81,61 @@ extension StemsTests {
             }
         }
 
+        /// The separator's worker, fed real stereo the way the app feeds it — capture-sized blocks, the worker
+        /// reading whatever has come in — makes the same five stems as the stream the model was checked against.
+        /// (The first version read the right channel from the wrong place whenever it read less than 4096
+        /// samples at once, which live is nearly always: the model heard the mix hard-panned left.)
+        @Test func theWorkerFedStereoInBlocksMatchesTheTrainedModel() throws {
+            let (n, mix, stems) = try LiveGateFiles.load()
+            let sep = LiveGateSeparator(modelFile: LiveGateFiles.model!, maxBacklog: 120_000)
+            // The rings hold 1.5 s: collect every stem as the worker writes it.
+            let collected = Collected()
+            let rings = sep.stems
+            sep.onHop = { written in collected.take(rings, upTo: written) }
+            sep.start()
+            defer { sep.stop() }
+            while case .loading = sep.status { Thread.sleep(forTimeInterval: 0.01) }
+            var pos = 0
+            var block = 0
+            mix.withUnsafeBufferPointer { m in
+                while pos < n {
+                    let take = min(n - pos, [940, 941, 1024, 300][block % 4])
+                    block += 1
+                    sep.push(left: m.baseAddress! + pos, right: m.baseAddress! + n + pos, frames: take)
+                    pos += take
+                    // As live: the worker keeps up, so it reads each block as it comes, never a full 4096. Its output
+                    // trails the input by 1536 samples, a part frame and a part hop at most.
+                    while sep.input.written - sep.stems[0].written > 2560 { Thread.sleep(forTimeInterval: 0.0005) }
+                }
+            }
+            // The worker waits for a whole hop, so the stream's last part of one stays unread.
+            let whole = ((n - 1024) / LiveGate.hop - 1) * LiveGate.hop
+            let deadline = Date().addingTimeInterval(20)
+            while sep.stems[0].written < Int64(whole - LiveGate.hop) && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+            Thread.sleep(forTimeInterval: 0.1)
+            let final = Int(sep.stems[0].written)
+            #expect(final >= whole - LiveGate.hop, "the worker made \(final) samples of \(whole)")
+            if case let .running(_, skips, _) = sep.status { #expect(skips == 0) }
+            var mixEnergy = 0.0
+            for i in 0..<final {
+                let m = 0.5 * (Double(mix[i]) + Double(mix[n + i]))
+                mixEnergy += m * m
+            }
+            let all = collected.all
+            for (s, stem) in LiveGate.stems.enumerated() {
+                let got = all[stem.ordinal]
+                try #require(got.count >= final)
+                var err = 0.0
+                for i in 0..<final {
+                    let d = Double(got[i]) - Double(stems[s * n + i])
+                    err += d * d
+                }
+                let vsMix = 10 * log10(mixEnergy / max(err, 1e-30))
+                print(String(format: "  worker, %@: error %.1f dB under the mix", stem.label, vsMix))
+                #expect(vsMix > 70, "\(stem.label) from the worker does not match the trained model (\(vsMix) dB)")
+            }
+        }
+
         /// How long a frame takes on this machine with 1, 2 and 4 threads (printed; a phone is measured in the app).
         @Test func speedByThreads() throws {
             let (n, mix, _) = try LiveGateFiles.load()
@@ -170,3 +225,31 @@ extension StemsTests {
         }
     }
 }
+
+/// Every stem a separator writes, gathered on its worker thread as it goes.
+private final class Collected: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stems = [[Float]](repeating: [], count: Stem.allCases.count)
+    private var done: Int64 = 0
+    private var scratch = [Float](repeating: 0, count: 8192)
+
+    func take(_ rings: [HistoryRing], upTo written: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        let count = Int(written - done)
+        if count <= 0 { return }
+        if scratch.count < count { scratch = [Float](repeating: 0, count: count) }
+        for (o, ring) in rings.enumerated() {
+            ring.read(end: written, into: &scratch, count: count)
+            stems[o].append(contentsOf: scratch[0..<count])
+        }
+        done = written
+    }
+
+    var all: [[Float]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return stems
+    }
+}
+

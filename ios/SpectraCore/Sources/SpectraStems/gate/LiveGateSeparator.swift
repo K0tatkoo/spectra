@@ -21,11 +21,16 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
     /// - Parameters:
     ///   - modelFile: the model, `SpectraGateLive2a.onnx` (`LiveGate.asset`).
     ///   - threads: ONNX Runtime's intra-op threads, 1 to 4.
-    public init(modelFile: URL, threads: Int = 1, hooks: any StemWorkerHooks = .none) {
+    ///   - maxBacklog: how late (in 44.1 kHz frames) the output may fall before the worker skips to the present.
+    public init(modelFile: URL, threads: Int = 1, hooks: any StemWorkerHooks = .none,
+                maxBacklog: Int = LiveGateSeparator.maxBacklogFrames) {
         self.modelFile = modelFile
         self.threads = threads
         self.hooks = hooks
+        self.maxBacklog = maxBacklog
     }
+
+    private let maxBacklog: Int
 
     private let statusBox = Mutex<StemSeparator.Status>(.idle)
     public var status: StemSeparator.Status { statusBox.withLock { $0 } }
@@ -147,7 +152,7 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
 
         while running.load(ordering: .relaxed) {
             var backlog = input.written - readPos
-            if backlog > Int64(LiveGateSeparator.maxBacklogFrames) {
+            if backlog > Int64(maxBacklog) {
                 // Behind by more than we are willing to show late: on to the present, keeping the model's memory.
                 readPos = input.written - Int64(hop)
                 skips += 1
@@ -169,7 +174,8 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
 
             let before = stream.frame
             let t0 = nanoTime()
-            try stream.feed(left: planar.baseAddress!, right: planar.baseAddress! + chunk, count: n) { out, count in
+            // readPlanar lays the n left samples first and the n right ones straight after them.
+            try stream.feed(left: planar.baseAddress!, right: planar.baseAddress! + n, count: n) { out, count in
                 for (i, o) in order.enumerated() {
                     let src = out + i * count
                     stems[o].write(src, offset: 0, count: count)
