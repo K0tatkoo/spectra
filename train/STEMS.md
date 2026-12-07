@@ -2133,6 +2133,70 @@ sliding into synth.
   in the drum lane (drum_where), and the owner's ear. live2b's look-ahead
   costs 46 ms more; it has to buy something audible.
 
+**live2 result (both runs finished 2026-12-07; measured, not yet heard by the
+owner).** live2a is the best live model so far. live2b's look-ahead bought
+nothing.
+- Both ran 30,000 steps with no restart and no skipped step. live2a's
+  training ended at 06:33, live2b's at 14:45, and the whole job at 16:15
+  (desktop time).
+- *The warm-up checks* (the run's own sets, 3 s of warm-up in front of each
+  clip that is not scored; V11 and live1 final scored first on the same
+  sets):
+
+| dB | generated mixes | hardstyle | real songs | real synth | real drums | drums' top end |
+|---|---|---|---|---|---|---|
+| SpectraGateV11 | 7.91 | 10.70 | 3.99 | 1.39 | 1.45 | 14.95 |
+| live1 final | 8.29 | 11.56 | 3.28 | -1.28 | 1.69 | 13.83 |
+| live2a final | 8.43 | 11.55 | 4.19 | 0.90 | 1.96 | 14.85 |
+| live2b final | 8.42 | 11.55 | 4.17 | 0.84 | 1.95 | 14.80 |
+
+  - Real songs: +0.9 dB on live1, and now 0.2 above V11. The gap that being
+    live cost is closed.
+  - Real synth: +2.2 on live1, still 0.5 under V11. It swings ±0.3 from
+    check to check (24 clips); over the last five checks live2a averages
+    1.00, live2b 0.96.
+  - Most of it came early: the real mean was 3.94 by step 4,000 and about
+    4.2 from step 13,000 on. Real synth sat at −0.4 to +0.3 around steps
+    3,000–6,000 and then recovered. v10's synth collapse did not come back:
+    the teacher held it.
+  - Generated mixes did not pay for it (+0.14).
+  - live2b against live2a: the same seed, so the same batches. They differ
+    by at most 0.06 in the real mean at any check (real synth by up to 0.26,
+    at step 5,000, both ways), and live2b is 0.02 lower over the last five. Its config does have `'ahead': 4`, and check_live showed the
+    look-ahead works, so the fine-tune simply found no use for it. Drop
+    it: 46 ms more latency for nothing measurable.
+- *MUSDB18-HQ* (final weights): live2a 2.31 dB, relabelled 5.60; live2b the
+  same. live1 2.21 / 5.47, V11 2.32 / 5.78. Vocals 5.43, unchanged.
+- *The measurements* (24 songs against the app; live2a first, then live1
+  final and V11 in brackets):
+  - Hats: the drum lane takes 44 % of the app's hats (38, 46), synth 40 %
+    (45, 39). Mostly back where they belong.
+  - Drum onsets follow the app's at 0.65 (0.64, 0.66).
+  - The kick's sub stays in the bass lane: 0.7 dB under the mix's at the
+    hit, as before.
+  - Vocals are unchanged: 37 % of the vocal band (38, 39; the app 50). In
+    38 % of the app's vocal frames ours are more than 6 dB lower, and 65 %
+    of that band then sits in synth.
+  - Synth on these songs sits 1.1 dB under the app (live1 +0.1, V11 +0.2).
+    It is more than 6 dB under in 24 % of the app's synth frames (19, 20),
+    and other takes 9 % of that band (7, 5). The real-song check says synth
+    got better; these songs say the lane got a little quieter and some of
+    it went to other. The ear decides.
+  - The drum lane in breaks: 0.44 % of the mix's power (0.41, 0.41).
+- *Pages* (on the Mac, `~/stems-listen`, `.claude/launch.json`):
+  - `listen-app-live1f-live2af`, port 8788: app / live1 final / live2a
+    final, each lane flipped at the same moment. THE page.
+  - `listen-app-live1f-live2bf`, port 8789: the same with live2b.
+  - `listen-live2a-vs-live2b`, port 8790.
+- *Weights:* live2a final is `C:\stems-runs\live2af\best.pt` (sha256
+  0cdfe7da…), live2b final `live2bf\best.pt` (550decad…), made by
+  `save_live2f.py` from each run's last EMA.
+- *Next:* the owner's ear on page 8788, the synth lane first. If live2a
+  beats the app, it is the model for the iPhone's mic and other-apps input
+  (the streaming ONNX planned for live1). Vocals are where every model of
+  ours trails the app (37 % of the band against 50 %): the next run's
+  target.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
