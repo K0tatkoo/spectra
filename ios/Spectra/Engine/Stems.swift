@@ -61,7 +61,9 @@ extension ScopeRunner: HeldScopes {
     /// A file is picked: SpectraGate separates it ahead of the playhead, when this build has the model — from
     /// the moment it is picked when `separateNow`, playing or paused. Four threads: it is background work,
     /// and the more of the song is ready, the further a seek can land.
-    func attachFile(_ url: URL?, separateNow: Bool, style: SongStyle, playhead: @escaping @Sendable () -> Int64) {
+    func attachFile(_ url: URL?, separateNow: Bool, style: SongStyle, player: StemPlayer?,
+                    playhead: @escaping @Sendable () -> Int64) {
+        stemPlayer = player
         guard let url, let model = StemModels.gateURL else {
             attachFile(nil as GateFileStems?, playhead: playhead)
             return

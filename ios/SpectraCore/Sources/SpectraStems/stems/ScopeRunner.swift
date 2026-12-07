@@ -111,6 +111,9 @@ public final class ScopeRunner: @unchecked Sendable {
     private var fileLow = [Float](repeating: 0, count: 16_384)
     /// Whether the lanes showed the file's stems last frame.
     private var fileShowing = false
+    /// The file player's stem player: it is handed each separation of the file as it comes (a new song,
+    /// another Song style), so what it plays is what the lanes show. Set before `attachFile`.
+    public var stemPlayer: StemPlayer?
 
     /// Gives the Stems page a file separated ahead of the playhead, or takes it away (nil). `playhead`
     /// reports where the player is, in 44.1 kHz frames of the file. Used while Settings choose SpectraGate.
@@ -123,6 +126,7 @@ public final class ScopeRunner: @unchecked Sendable {
             return o
         }
         if let old, old.stems !== stems { old.stems.stop() }
+        stemPlayer?.setSource(stems?.feed)
         if separateNow, let stems {
             stems.want(playhead())
             stems.setActive(true)
@@ -279,6 +283,7 @@ public final class ScopeRunner: @unchecked Sendable {
                 return o
             }
             if let old { DispatchQueue.global(qos: .utility).async { old.stop() } }
+            stemPlayer?.setSource(next.feed)
             next.want(current.playhead())
             file = FileSource(stems: next, playhead: current.playhead)
             filePos = nil
@@ -605,6 +610,7 @@ public final class ScopeRunner: @unchecked Sendable {
         separator = nil
         fileBox.withLock { $0 }?.stems.stop()
         fileBox.withLock { $0 = nil }
+        stemPlayer?.setSource(nil)
         fileShowing = false
         filePos = nil
         publish(nil)

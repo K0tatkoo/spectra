@@ -1,5 +1,6 @@
 import SwiftUI
 import SpectraCore
+import SpectraStems
 import UniformTypeIdentifiers
 
 /// Four tabs in Liquid Glass, with the input as a Music-app-style player bar
@@ -170,7 +171,9 @@ private struct PageControls: View {
     static func height(for page: VizPage, settings: Settings) -> CGFloat {
         switch page {
         case .waveform: 108
-        case .oscilloscope, .stems, .spectrum, .spectrogram: 56
+        // A second row when the song's stems can be played.
+        case .stems: settings.source == .file && settings.stemEngine == .gate && StemModels.hasGate ? 100 : 56
+        case .oscilloscope, .spectrum, .spectrogram: 56
         default: 0
         }
     }
@@ -368,8 +371,9 @@ private struct TimeBaseStepper: View {
     }
 }
 
-/// The Stems page's front panel: the lanes' colour preset, then which lanes stand still — a lit button is
-/// held still, a plain one scrolls. Each button carries its lane's colour.
+/// The Stems page's front panel: for a song SpectraGate separates, which stems are heard (all of them, the
+/// song itself, until one is picked); then the lanes' colour preset and which lanes stand still — a lit
+/// button is held still, a plain one scrolls. Each button carries its lane's colour.
 private struct StemHoldToggles: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
@@ -387,48 +391,101 @@ private struct StemHoldToggles: View {
         let palette = Palette.of(dark: scheme == .dark)
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    Menu {
-                        if gate || liveGate {
-                            Section("Song style") {
-                                ForEach(SongStyle.allCases, id: \.self) { style in
-                                    Toggle(style.label, isOn: Binding(get: { model.settings.songStyle == style },
-                                                                      set: { if $0 { model.settings.songStyle = style } }))
-                                }
-                            }
-                        }
-                        Section("Lane colours") {
-                            ForEach(StemColors.allCases, id: \.self) { preset in
-                                Toggle(isOn: Binding(get: { model.settings.stemColors == preset },
-                                                     set: { if $0 { model.settings.stemColors = preset } })) {
-                                    Label {
-                                        Text(preset.label)
-                                    } icon: {
-                                        Image(uiImage: Swatch.dots([2, 4, 3, 1, 0].map { palette.stemColor($0, preset) }))
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label("Lane colours", systemImage: "paintpalette")
-                            .labelStyle(.iconOnly)
-                    }
-                    .menuOrder(.fixed)
-                    .buttonStyle(.glass)
-                    Text("Hold still").font(.caption).foregroundStyle(.secondary)
-                    hold("Vocals", 2, $model.settings.holdVocals, palette)
-                    if gate || liveGate || (model.settings.stemSynth && StemModels.hasSynth) {
-                        hold("Synth", 4, $model.settings.holdSynth, palette)
-                    }
-                    hold("Instruments", 3, $model.settings.holdOther, palette)
-                    hold("Bass/808", 1, $model.settings.holdBass, palette)
-                    hold("Drums", 0, $model.settings.holdDrums, palette)
+                VStack(alignment: .leading, spacing: 8) {
+                    if model.stemsPlayable { hearRow(palette) }
+                    holdRow(palette)
                 }
                 .padding(.horizontal, 4)
             }
         }
         .controlSize(.small)
         .scrollClipDisabled()
+    }
+
+    /// Play the song, or only the stems picked: a lit stem is heard, and picking more adds them, as solo
+    /// buttons do. All of them is the song again.
+    private func hearRow(_ palette: Palette) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "speaker.wave.2.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(width: 34)
+                .accessibilityHidden(true)
+            Text("Hear").font(.caption).foregroundStyle(.secondary)
+            if model.heard.isEmpty {
+                Button("All") { model.heard = [] }.buttonStyle(.glassProminent)
+                    .accessibilityLabel("Hearing the whole song")
+            } else {
+                Button("All") { model.heard = [] }.buttonStyle(.glass)
+                    .accessibilityLabel("Hear the whole song")
+            }
+            hear(.vocals, 2, palette)
+            hear(.synth, 4, palette)
+            hear(.other, 3, palette)
+            hear(.bass, 1, palette)
+            hear(.drums, 0, palette)
+        }
+    }
+
+    /// `slot`: the lane's colour slot, as for `hold`.
+    @ViewBuilder
+    private func hear(_ stem: Stem, _ slot: Int, _ palette: Palette) -> some View {
+        let on = model.heard.contains(stem)
+        let label = HStack(spacing: 5) {
+            Circle()
+                .fill(Color(argb: palette.stemColor(slot, model.settings.stemColors)))
+                .frame(width: 7, height: 7)
+                .overlay(Circle().stroke(.white.opacity(on ? 0.6 : 0), lineWidth: 1))
+            Text(stem.label)
+        }
+        if on {
+            Button { model.toggleHeard(stem) } label: { label }.buttonStyle(.glassProminent)
+                .accessibilityLabel("\(stem.label), heard")
+        } else {
+            Button { model.toggleHeard(stem) } label: { label }.buttonStyle(.glass)
+                .accessibilityLabel("Hear \(stem.label)")
+        }
+    }
+
+    private func holdRow(_ palette: Palette) -> some View {
+        @Bindable var model = model
+        return HStack(spacing: 8) {
+            Menu {
+                if gate || liveGate {
+                    Section("Song style") {
+                        ForEach(SongStyle.allCases, id: \.self) { style in
+                            Toggle(style.label, isOn: Binding(get: { model.settings.songStyle == style },
+                                                              set: { if $0 { model.settings.songStyle = style } }))
+                        }
+                    }
+                }
+                Section("Lane colours") {
+                    ForEach(StemColors.allCases, id: \.self) { preset in
+                        Toggle(isOn: Binding(get: { model.settings.stemColors == preset },
+                                             set: { if $0 { model.settings.stemColors = preset } })) {
+                            Label {
+                                Text(preset.label)
+                            } icon: {
+                                Image(uiImage: Swatch.dots([2, 4, 3, 1, 0].map { palette.stemColor($0, preset) }))
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label("Lane colours", systemImage: "paintpalette")
+                    .labelStyle(.iconOnly)
+            }
+            .menuOrder(.fixed)
+            .buttonStyle(.glass)
+            Text("Hold still").font(.caption).foregroundStyle(.secondary)
+            hold("Vocals", 2, $model.settings.holdVocals, palette)
+            if gate || liveGate || (model.settings.stemSynth && StemModels.hasSynth) {
+                hold("Synth", 4, $model.settings.holdSynth, palette)
+            }
+            hold("Instruments", 3, $model.settings.holdOther, palette)
+            hold("Bass/808", 1, $model.settings.holdBass, palette)
+            hold("Drums", 0, $model.settings.holdDrums, palette)
+        }
     }
 
     /// `slot`: the lane's colour slot (Stem.kt's order: drums, bass, vocals, other, synth).

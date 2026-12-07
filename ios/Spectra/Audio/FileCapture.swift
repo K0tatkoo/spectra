@@ -1,5 +1,6 @@
 import AVFoundation
 import AudioToolbox
+import SpectraStems
 import Synchronization
 
 /// An audio file played through Spectra — on iPhone, the clean digital source
@@ -12,6 +13,10 @@ import Synchronization
 /// Two easier routes don't work: an AVAudioEngine tap delivers 100–400 ms at a
 /// time, so the picture would step ten times a second, and the output unit's
 /// render notification never fires on iOS — RemoteIO is pulled internally.
+///
+/// The same unit plays the song's separated stems in its place when some are chosen (`heard`): it knows
+/// which frame of the file each buffer is from the player's own clock (`anchor`), and `StemPlayer` swaps
+/// the song for the stems there. What the analysis hears is what plays.
 final class FileCapture: AudioCapture, @unchecked Sendable {
     let url: URL
     private let engine = AVAudioEngine()
@@ -74,7 +79,8 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
     /// Frames into the file: by the player's own clock while it reads one, and
     /// where it last did when it reads nothing. Every reading is kept for then.
     private var currentFrame: AVAudioFramePosition {
-        let (segments, generation, known) = state.withLock { ($0.segments, $0.generation, $0.known) }
+        let stretch = tapUnit?.box.stretch.load(ordering: .acquiring)
+        let (segments, generation, known, running) = state.withLock { ($0.segments, $0.generation, $0.known, $0.playing) }
         guard let first = segments.first, let node = player.lastRenderTime,
               let pt = player.playerTime(forNodeTime: node) else { return known }
         let now = max(0, pt.sampleTime)
@@ -82,10 +88,31 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
         let frame = min(playing.fileStart + min(now - playing.playerStart, playing.frames), file.length)
         // Not over a reschedule that came in meanwhile: its start is the newer place.
         state.withLock { if $0.generation == generation { $0.known = frame } }
+        anchor(stretch, running, node, pt, playing)
         return frame
     }
 
+    /// Tells the tap which file frame it plays at which render time, while the player plays on: the file
+    /// frame minus the player's node time, which stays the same until the clock starts afresh (a play, a
+    /// seek). Past the end it runs on, and the tap wraps it when looping. Only for the stretch it was read
+    /// in, and only once the player has played something: before that its clock does not say yet.
+    private func anchor(_ stretch: Int?, _ running: Bool, _ node: AVAudioTime, _ pt: AVAudioTime, _ segment: Segment) {
+        guard running, let stretch, let box = tapUnit?.box, pt.sampleTime > 0, node.isSampleTimeValid else { return }
+        let offset = segment.fileStart + (pt.sampleTime - segment.playerStart) - node.sampleTime
+        // A seek or play since the clock was read makes this stale: it is stored under the old stretch.
+        box.anchor.store(WordPair(first: UInt(bitPattern: Int(offset)), second: UInt(bitPattern: stretch)), ordering: .releasing)
+    }
+
     var isPlaying: Bool { state.withLock { $0.playing } }
+
+    /// The stems heard instead of the song, once SpectraGate has separated it; empty: the song itself.
+    var heard: Set<Stem> {
+        get { tapUnit?.box.stems.solo ?? [] }
+        set { tapUnit?.box.stems.solo = newValue }
+    }
+
+    /// What plays the stems, for the engine to hand the separation to.
+    var stemPlayer: StemPlayer? { tapUnit?.box.stems }
 
     /// Where the player is, in 44.1 kHz frames of the file: what SpectraGate's stems are indexed by.
     var playheadAt44k: Int64 {
@@ -115,6 +142,9 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
         let ring = SampleRing(channels: channelCount, capacityFrames: sampleRate)
         self.ring = ring
         unit.box.ring = ring
+        unit.box.fileRate = format.sampleRate
+        unit.box.fileLength = file.length
+        unit.box.stems.prepare(fileRate: format.sampleRate)
         let marker = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 64)!
         marker.frameLength = 64
         for c in 0..<Int(format.channelCount) { marker.floatChannelData![c].update(repeating: 0, count: 64) }
@@ -176,6 +206,8 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
 
     func play() {
         if !engine.isRunning { try? engine.start() }
+        // The player's clock starts afresh from a pause: the tap's place is stale until read again.
+        if !isPlaying { tapUnit?.box.newStretch() }
         // Played to its end with Loop off: from the top, as any player does.
         if state.withLock({ $0.ended }) { restart(from: 0) }
         tapUnit?.box.listening.store(true, ordering: .relaxed)
@@ -194,7 +226,10 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
         state.withLock { $0.playing = false }
     }
 
-    func setLoop(_ on: Bool) { state.withLock { $0.loop = on } }
+    func setLoop(_ on: Bool) {
+        state.withLock { $0.loop = on }
+        tapUnit?.box.loops.store(on, ordering: .relaxed)
+    }
 
     var loops: Bool { state.withLock { $0.loop } }
 
@@ -213,6 +248,7 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
     /// the file from 0:00 ahead of the new segment, so the sound started over
     /// while the clock showed the seek target; with Loop off it paused.)
     private func restart(from frame: AVAudioFramePosition) {
+        tapUnit?.box.newStretch()
         state.withLock { $0.generation += 1 }
         player.stop()
         schedule(from: frame)
@@ -295,9 +331,28 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
     /// keeps the place fresh for when nothing on screen asks for it: a route
     /// change while the app is in the background still resumes where it was.
     private var noted: UInt64 = 0
+    #if DEBUG || targetEnvironment(simulator)
+    private var clockLogged: UInt64 = 0
+    private var stretchSince: UInt64 = 0
+    #endif
     private func noteTime() {
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now &- noted >= 20_000_000 else { return }
+        #if DEBUG || targetEnvironment(simulator)
+        // SPECTRA_CLOCK_CHECK: how well the tap knows its place, every two seconds, and how long it took to learn it.
+        if let box = tapUnit?.box, box.stems.checkClock {
+            if !box.placeKnown && stretchSince == 0 { stretchSince = now }
+            if box.placeKnown && stretchSince != 0 {
+                print("SPECTRA clock: place known \((now - stretchSince) / 1_000_000) ms after the clock restarted")
+                stretchSince = 0
+            }
+            if now &- clockLogged > 2_000_000_000, let c = box.stems.takeClockCheck() {
+                clockLogged = now
+                print(String(format: "SPECTRA clock: song vs its stems %.1f dB over %.1f s at %.0f Hz", c.dB, c.seconds, box.fileRate))
+            }
+        }
+        #endif
+        // Right away while the tap does not know its place: the stems wait on it.
+        guard now &- noted >= 20_000_000 || tapUnit?.box.placeKnown == false else { return }
         noted = now
         _ = currentFrame
     }
@@ -319,7 +374,43 @@ final class FileCapture: AudioCapture, @unchecked Sendable {
 final class TapBox: @unchecked Sendable {
     /// Set once, before rendering starts.
     var ring: SampleRing?
+    var fileRate: Double = 44_100
+    var fileLength: Int64 = 0
     let listening = Atomic<Bool>(false)
+    let loops = Atomic<Bool>(true)
+    let stems: StemPlayer = {
+        let p = StemPlayer()
+        #if DEBUG || targetEnvironment(simulator)
+        p.checkClock = ProcessInfo.processInfo.environment["SPECTRA_CLOCK_CHECK"] != nil
+        #endif
+        return p
+    }()
+    /// Bumped whenever the player's clock starts afresh, so a place read before reads as stale.
+    let stretch = Atomic<Int>(0)
+    /// Where the player is, for the render thread: (file frame − node sample time, the stretch it was read in).
+    let anchor = Atomic<WordPair>(WordPair(first: 0, second: UInt.max))
+
+    func newStretch() { stretch.add(1, ordering: .releasing) }
+
+    var placeKnown: Bool {
+        anchor.load(ordering: .acquiring).second == UInt(bitPattern: stretch.load(ordering: .acquiring))
+    }
+
+    /// Render thread: the stems chosen in place of the song, at the file frame this buffer is — known from
+    /// the render time `sampleTime` and the anchor, while playing. Nothing chosen: untouched.
+    func play(_ list: UnsafeMutableAudioBufferListPointer, frames: Int, sampleTime: Double?) {
+        guard list.count > 0, let l = list[0].mData?.assumingMemoryBound(to: Float.self) else { return }
+        let r = list.count > 1 ? list[1].mData?.assumingMemoryBound(to: Float.self) : nil
+        var fileFrame: Double? = nil
+        if listening.load(ordering: .relaxed), let t = sampleTime {
+            let a = anchor.load(ordering: .acquiring)
+            if a.second == UInt(bitPattern: stretch.load(ordering: .acquiring)) {
+                fileFrame = t + Double(Int(bitPattern: a.first))
+            }
+        }
+        stems.render(left: l, right: r, frames: frames, fileFrame: fileFrame, fileRate: fileRate,
+                     fileLength: fileLength, loops: loops.load(ordering: .relaxed))
+    }
 
     /// Render thread: no allocation, no locks.
     func take(_ list: UnsafeMutableAudioBufferListPointer, frames: Int) {
@@ -435,6 +526,8 @@ final class TapUnit: AUAudioUnit {
                     out[c].mDataByteSize = target[c].mDataByteSize
                 }
             }
+            let ts = timestamp.pointee
+            box.play(target, frames: Int(frameCount), sampleTime: ts.mFlags.contains(.sampleTimeValid) ? ts.mSampleTime : nil)
             if box.listening.load(ordering: .relaxed) { box.take(target, frames: Int(frameCount)) }
             return noErr
         }

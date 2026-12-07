@@ -1,5 +1,6 @@
 import SwiftUI
 import SpectraCore
+import SpectraStems
 
 /// The input, as a now-playing bar above the tab bar: what Spectra is listening
 /// to, how it is going, and the one button that matters for it. Tapping the bar
@@ -70,11 +71,18 @@ struct PlayerBar: View {
         case .running(_, let describe):
             let frozen = model.frozen ? "frozen · " : ""
             if model.settings.source == .file, let file = model.fileCapture {
-                return frozen + "\(clock(file.currentTime)) / \(clock(file.duration))" + (file.isPlaying ? "" : " · paused")
+                return frozen + "\(clock(file.currentTime)) / \(clock(file.duration))" + (file.isPlaying ? "" : " · paused") + heard
             }
             let lufs = model.engine.frame.map { $0.loudness.shortTerm > -70 ? String(format: " · %.1f LUFS", $0.loudness.shortTerm) : "" } ?? ""
             return frozen + describe + lufs
         }
+    }
+
+    /// The stems heard in place of the song, if any: " · Vocals only", " · Vocals + Drums".
+    private var heard: String {
+        let names = Gate.stems.filter { model.heard.contains($0) }.map(\.label)
+        if names.isEmpty { return "" }
+        return names.count == 1 ? " · \(names[0]) only" : " · " + names.joined(separator: " + ")
     }
 
     private var playing: Bool {

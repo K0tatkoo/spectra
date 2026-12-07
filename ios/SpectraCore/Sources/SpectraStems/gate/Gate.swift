@@ -42,16 +42,16 @@ public enum Gate {
 
 /// One ONNX Runtime session of SpectraGate and everything a chunk needs, allocated once.
 ///
-/// `separate` takes one chunk of stereo audio at 44.1 kHz and gives each stem back as mono (the Stems page
-/// draws mono lanes), through the same steps as StemsNet.forward:
+/// `separate` takes one chunk of stereo audio at 44.1 kHz and gives each stem back, as mono (what the Stems
+/// page draws) or as stereo (what it plays), through the same steps as StemsNet.forward:
 ///
 ///  1. scale = the chunk's standard deviation over both channels (unbiased), at least 1e-5;
 ///  2. STFT of mix / scale: 2048-point periodic Hann, hop 512, centred with reflect padding;
 ///  3. the network: features (1, 345, 1025, 2, 2) -> complex masks (1, 5, 2, 1025, 345, 2);
 ///  4. each stem = its mask × the mix's spectrum, then whatever the five leave over (or take twice)
 ///     shared out equally, so they sum to the mix exactly;
-///  5. the two channels averaged (linear, so before the inverse STFT: half the transforms), the inverse
-///     STFT with the window-squared normalisation torch.istft uses, × scale.
+///  5. the inverse STFT of each channel, or of the two averaged for mono (linear, so before the transform:
+///     half the transforms), with the window-squared normalisation torch.istft uses, × scale.
 ///
 /// Not thread safe: one worker owns it.
 public final class GateSession {
@@ -67,10 +67,12 @@ public final class GateSession {
     private var padded = [Float](repeating: 0, count: Gate.chunk + Gate.nFft)
     private var re = [Float](repeating: 0, count: Gate.nFft)
     private var im = [Float](repeating: 0, count: Gate.nFft)
-    /// Each stem's mono spectrum, (stem, frame, bin), real and imaginary.
-    private var monoRe: [Float]
-    private var monoIm: [Float]
+    /// Each stem's spectrum per channel, (stem, channel, frame, bin), real and imaginary.
+    private var specRe: [Float]
+    private var specIm: [Float]
     private var ola = [Float](repeating: 0, count: Gate.chunk + Gate.nFft)
+    private var frameRe = [Float](repeating: 0, count: Gate.bins)
+    private var frameIm = [Float](repeating: 0, count: Gate.bins)
     private let wsum: [Float]
     private let binRe = UnsafeMutablePointer<Float>.allocate(capacity: Gate.stems.count)
     private let binIm = UnsafeMutablePointer<Float>.allocate(capacity: Gate.stems.count)
@@ -102,9 +104,9 @@ public final class GateSession {
         let n = Gate.nFft
         // torch.hann_window(n): periodic.
         window = (0..<n).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n))) }
-        let cells = Gate.stems.count * Gate.frames * Gate.bins
-        monoRe = [Float](repeating: 0, count: cells)
-        monoIm = [Float](repeating: 0, count: cells)
+        let cells = Gate.stems.count * Gate.channels * Gate.frames * Gate.bins
+        specRe = [Float](repeating: 0, count: cells)
+        specIm = [Float](repeating: 0, count: cells)
         // The inverse STFT's normaliser: the squared window, overlap-added over every frame.
         var w = [Float](repeating: 0, count: Gate.chunk + n)
         for t in 0..<Gate.frames {
@@ -128,6 +130,24 @@ public final class GateSession {
     /// samples of stem `Gate.stems[i]`.
     public func separate(left: UnsafePointer<Float>, right: UnsafePointer<Float>, into out: [UnsafeMutablePointer<Float>]) throws {
         precondition(out.count == Gate.stems.count)
+        let scale = try analyse(left: left, right: right)
+        for s in 0..<Gate.stems.count { inverse(stem: s, channel: nil, scale: scale, into: out[s]) }
+    }
+
+    /// Separates one chunk in stereo. `outLeft[i]`, `outRight[i]` receive `Gate.chunk` samples of stem
+    /// `Gate.stems[i]`'s left and right channels; across the five they sum to `left` and `right`.
+    public func separate(left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                         intoLeft outLeft: [UnsafeMutablePointer<Float>], intoRight outRight: [UnsafeMutablePointer<Float>]) throws {
+        precondition(outLeft.count == Gate.stems.count && outRight.count == Gate.stems.count)
+        let scale = try analyse(left: left, right: right)
+        for s in 0..<Gate.stems.count {
+            inverse(stem: s, channel: 0, scale: scale, into: outLeft[s])
+            inverse(stem: s, channel: 1, scale: scale, into: outRight[s])
+        }
+    }
+
+    /// Steps 1–4: every stem's spectrum per channel into `specRe`/`specIm`. Returns the level, for step 5.
+    private func analyse(left: UnsafePointer<Float>, right: UnsafePointer<Float>) throws -> Float {
         let n = Gate.chunk, nFft = Gate.nFft, hop = Gate.hop, bins = Gate.bins, frames = Gate.frames
         let half = nFft / 2
 
@@ -170,18 +190,13 @@ public final class GateSession {
         // 3. The network.
         try runPinned(session, feeds, pins, runOptions)
 
-        // 4. Masks × spectrum, mixture consistency, the lanes' routing, and the two channels averaged, per bin.
+        // 4. Masks × spectrum, mixture consistency and the lanes' routing, per bin and channel.
         let stems = Gate.stems.count
         let plane = bins * frames // one (stem, channel) slab of the masks, laid out (bin, frame)
         var estRe = [Float](repeating: 0, count: stems * Gate.channels)
         var estIm = [Float](repeating: 0, count: stems * Gate.channels)
         for t in 0..<frames {
             for f in 0..<bins {
-                for s in 0..<stems {
-                    let cellBase = (s * frames + t) * bins + f
-                    monoRe[cellBase] = 0
-                    monoIm[cellBase] = 0
-                }
                 for c in 0..<Gate.channels {
                     let k = ((t * bins + f) * Gate.channels + c) * 2
                     let xr = features[k], xi = features[k + 1]
@@ -202,37 +217,57 @@ public final class GateSession {
                     }
                     routing?.apply(binRe, binIm, bin: f)
                     for s in 0..<stems {
-                        let cellBase = (s * frames + t) * bins + f
-                        monoRe[cellBase] += 0.5 * binRe[s]
-                        monoIm[cellBase] += 0.5 * binIm[s]
+                        let cell = ((s * Gate.channels + c) * frames + t) * bins + f
+                        specRe[cell] = binRe[s]
+                        specIm[cell] = binIm[s]
                     }
                 }
             }
         }
 
-        // 5. The inverse STFT of each stem's mono spectrum, overlap-added and normalised, × scale.
+        return scale
+    }
+
+    /// Step 5 for one stem: the inverse STFT of channel `channel` (0 left, 1 right; nil: the two averaged),
+    /// overlap-added and normalised, × `scale`, into `Gate.chunk` samples at `dst`.
+    private func inverse(stem s: Int, channel: Int?, scale: Float, into dst: UnsafeMutablePointer<Float>) {
+        let n = Gate.chunk, nFft = Gate.nFft, hop = Gate.hop, bins = Gate.bins, frames = Gate.frames
+        let half = nFft / 2
         let invN = 1 / Float(nFft)
-        for s in 0..<stems {
-            for i in 0..<ola.count { ola[i] = 0 }
-            for t in 0..<frames {
-                let base = (s * frames + t) * bins
-                // The full spectrum from the one-sided one (Hermitian), conjugated: the inverse transform as
-                // a forward one, conj(FFT(conj(X))) / N, of which only the real part is wanted. That drops
-                // the imaginary parts of DC and Nyquist, as torch.istft's C2R transform does.
-                for f in 0..<bins {
-                    re[f] = monoRe[base + f]
-                    im[f] = -monoIm[base + f]
+        let slab = frames * bins
+        let left = (s * Gate.channels) * slab, right = left + slab
+        for i in 0..<ola.count { ola[i] = 0 }
+        for t in 0..<frames {
+            let l = left + t * bins, r = right + t * bins
+            // This frame's one-sided spectrum.
+            for f in 0..<bins {
+                switch channel {
+                case nil:
+                    frameRe[f] = 0.5 * (specRe[l + f] + specRe[r + f])
+                    frameIm[f] = 0.5 * (specIm[l + f] + specIm[r + f])
+                case 0?:
+                    frameRe[f] = specRe[l + f]
+                    frameIm[f] = specIm[l + f]
+                default:
+                    frameRe[f] = specRe[r + f]
+                    frameIm[f] = specIm[r + f]
                 }
-                for f in 1..<half {
-                    re[nFft - f] = monoRe[base + f]
-                    im[nFft - f] = monoIm[base + f]
-                }
-                fft.transform(&re, &im)
-                let start = t * hop
-                for i in 0..<nFft { ola[start + i] += re[i] * invN * window[i] }
             }
-            let dst = out[s]
-            for j in 0..<n { dst[j] = ola[half + j] / wsum[half + j] * scale }
+            // The full spectrum from the one-sided one (Hermitian), conjugated: the inverse transform as a
+            // forward one, conj(FFT(conj(X))) / N, of which only the real part is wanted. That drops the
+            // imaginary parts of DC and Nyquist, as torch.istft's C2R transform does.
+            for f in 0..<bins {
+                re[f] = frameRe[f]
+                im[f] = -frameIm[f]
+            }
+            for f in 1..<half {
+                re[nFft - f] = frameRe[f]
+                im[nFft - f] = frameIm[f]
+            }
+            fft.transform(&re, &im)
+            let start = t * hop
+            for i in 0..<nFft { ola[start + i] += re[i] * invN * window[i] }
         }
+        for j in 0..<n { dst[j] = ola[half + j] / wsum[half + j] * scale }
     }
 }

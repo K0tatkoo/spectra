@@ -1,6 +1,7 @@
 import AVFoundation
 import Observation
 import SpectraCore
+import SpectraStems
 import SwiftUI
 
 /// The tabs, and the pages each one holds — eight pages in four places, because
@@ -50,6 +51,8 @@ final class AppModel {
             store.save(settings)
             let reopen = engine.updateSettings(settings)
             engine.inAppPage = active ? settings.page : nil
+            // The stems can only be heard while SpectraGate separates the file.
+            if !stemsPlayable && !heard.isEmpty { heard = [] }
             if reopen && engine.isRunning { restart() }
         }
     }
@@ -72,6 +75,24 @@ final class AppModel {
     /// The file Spectra plays when the source is "Audio file".
     private(set) var fileURL: URL?
     private(set) var fileCapture: FileCapture?
+
+    /// The stems heard in place of the song, from SpectraGate's separation of it; empty: the song itself.
+    /// Not kept: a new song starts as itself.
+    var heard: Set<Stem> = [] {
+        didSet { fileCapture?.heard = heard }
+    }
+
+    /// Whether the song's stems can be played: a file, separated by SpectraGate (chosen, and in this build).
+    var stemsPlayable: Bool {
+        settings.source == .file && settings.stemEngine == .gate && StemModels.hasGate
+    }
+
+    /// Hears `stem` too, or no longer; every stem heard is the song itself.
+    func toggleHeard(_ stem: Stem) {
+        var next = heard
+        if next.contains(stem) { next.remove(stem) } else { next.insert(stem) }
+        heard = next.count == Gate.stems.count ? [] : next
+    }
 
     @ObservationIgnored let engine = AudioEngine.shared
     @ObservationIgnored private let store = SettingsStore()
@@ -148,6 +169,7 @@ final class AppModel {
             }
             do {
                 let capture = try FileCapture(url: url)
+                capture.heard = heard
                 fileCapture = capture
                 engine.start(capture)
             } catch let e as CaptureError {
@@ -237,6 +259,7 @@ final class AppModel {
         }
         fileURL = target
         stop()
+        heard = []
         settings.source = .file
         start()
     }

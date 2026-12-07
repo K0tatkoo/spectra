@@ -10,9 +10,11 @@ import Synchronization
 /// that start every 3 s, crossfaded over the 1 s they share exactly as train/tools/separate.py does. It
 /// always takes the first chunk not done at or after the playhead, so a seek is answered from where it
 /// lands; once everything after the playhead is done it goes back for what lies before. Each stem is kept
-/// as mono Float16 for the whole song (a four-minute song: about 106 MB), so nothing is separated twice.
+/// in stereo as Float16 for the whole song (`StemTracks`; a four-minute song: about 212 MB), so nothing is
+/// separated twice, and the decoded song is let go once every chunk is done.
 ///
-/// The Stems page reads it through `read`, at the player's own position. The worker only works while
+/// The Stems page reads it through `read`, at the player's own position; the player plays the stems
+/// through `feed` (`StemPlayer`). The worker only works while
 /// `active`: the app turns it on as soon as a song is picked, playing or paused, on whichever page, so the
 /// song is ready by the time the Stems page is opened. Given `playhead`, the worker follows the player
 /// itself, so a seek while paused still moves where it separates next.
@@ -66,11 +68,11 @@ public final class GateFileStems: @unchecked Sendable {
     private let _length = Atomic<Int64>(0)
     public var length: Int64 { _length.load(ordering: .acquiring) }
 
-    /// Per chunk, whether its span [k·step, (k+1)·step) — to the end for the last — is final. The worker
-    /// writes a chunk's samples, then sets its flag under the lock; a reader checks the flags under the
-    /// same lock before it reads the samples, so it never sees a half-written chunk.
-    private let doneBox = Mutex<[Bool]>([])
-    private var stems: [UnsafeMutableBufferPointer<Float16>] = []
+    /// The stems, once the song is decoded. Span k of the tracks is chunk k's final stretch
+    /// [k·step, (k+1)·step), to the end for the last: the worker writes a chunk's samples, then marks its
+    /// span, and a reader checks the marks before it reads the samples, so it never sees a half-written chunk.
+    public let feed = StemFeed()
+    private var tracks: StemTracks? { feed.tracks }
 
     private let _playhead = Atomic<Int64>(0)
     private let _active = Atomic<Bool>(false)
@@ -80,7 +82,7 @@ public final class GateFileStems: @unchecked Sendable {
 
     /// Where the player is, in 44.1 kHz frames: the worker separates from here on.
     public func want(_ frame: Int64) {
-        if _playhead.exchange(max(0, frame), ordering: .relaxed) / Int64(Gate.step) != frame / Int64(Gate.step) {
+        if _playhead.exchange(max(0, frame), ordering: .relaxed) / Int64(Gate.step) != max(0, frame) / Int64(Gate.step) {
             parker.unpark()
         }
     }
@@ -117,43 +119,24 @@ public final class GateFileStems: @unchecked Sendable {
 
     /// Copies `count` mono samples of `stem` starting at 44.1 kHz frame `from` into `dst`. Returns false,
     /// writing nothing, unless every chunk they touch is final. Past the end of the song reads as silence.
+    /// Copies `count` mono samples of `stem` (its two channels averaged) starting at 44.1 kHz frame `from`
+    /// into `dst`. Returns false, writing nothing, unless every chunk they touch is final. Past the end of the
+    /// song reads as silence.
     public func read(_ stem: Stem, from: Int64, count: Int, into dst: UnsafeMutablePointer<Float>) -> Bool {
-        guard let s = Gate.stems.firstIndex(of: stem) else { return false }
-        let len = length
-        if len == 0 || count <= 0 { return false }
-        let a = max(0, from), b = min(len, from + Int64(count))
-        if a < b {
-            let first = chunkOf(a), last = chunkOf(b - 1)
-            let ready = doneBox.withLock { d in (first...last).allSatisfy { $0 < d.count && d[$0] } }
-            if !ready { return false }
-        }
-        let src = stems[s]
-        for i in 0..<count {
-            let f = from + Int64(i)
-            dst[i] = f >= 0 && f < len ? Float(src[Int(f)]) : 0
-        }
-        return true
+        guard let s = Gate.stems.firstIndex(of: stem), let tracks else { return false }
+        return tracks.readMono(s, from: from, count: count, into: dst)
     }
 
     /// Whether the samples around `frame` are final.
     public func isReady(at frame: Int64) -> Bool {
-        let len = length
-        if len == 0 { return false }
-        let k = chunkOf(min(max(0, frame), len - 1))
-        return doneBox.withLock { k < $0.count && $0[k] }
+        guard let tracks else { return false }
+        return tracks.isDone(tracks.spanOf(Int(min(frame, Int64(Int.max / 2)))))
     }
 
     // ---- the worker ------------------------------------------------------------
 
-    private var chunks = 0
-
-    /// The chunk whose final span holds `frame`.
-    private func chunkOf(_ frame: Int64) -> Int {
-        min(Int(frame / Int64(Gate.step)), max(0, chunks - 1))
-    }
-
     private func run() {
-        let left: [Float], right: [Float]
+        var left: [Float], right: [Float]
         do {
             (left, right) = try decode(fileURL)
         } catch {
@@ -162,13 +145,10 @@ public final class GateFileStems: @unchecked Sendable {
             return
         }
         let len = left.count
-        chunks = len <= Gate.chunk ? 1 : (len - Gate.chunk + Gate.step - 1) / Gate.step + 1
-        stems = Gate.stems.map { _ in
-            let b = UnsafeMutableBufferPointer<Float16>.allocate(capacity: max(1, len))
-            b.initialize(repeating: 0)
-            return b
-        }
-        doneBox.withLock { $0 = [Bool](repeating: false, count: chunks) }
+        let chunks = len <= Gate.chunk ? 1 : (len - Gate.chunk + Gate.step - 1) / Gate.step + 1
+        // One span per chunk: the last chunk's runs to the end of the song.
+        let tracks = StemTracks(stems: Gate.stems, length: len, span: Gate.step, spans: chunks)
+        feed.publish(tracks)
         _length.store(Int64(len), ordering: .releasing)
 
         let session: GateSession
@@ -184,12 +164,14 @@ public final class GateFileStems: @unchecked Sendable {
         let n = Gate.chunk, fade = Gate.fade
         let inL = UnsafeMutablePointer<Float>.allocate(capacity: n)
         let inR = UnsafeMutablePointer<Float>.allocate(capacity: n)
-        let out = Gate.stems.map { _ in UnsafeMutablePointer<Float>.allocate(capacity: n) }
+        // Each stem's left channel, then each stem's right: out[c * stems + s].
+        let out = (0..<2 * Gate.stems.count).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: n) }
         defer {
             inL.deallocate()
             inR.deallocate()
             out.forEach { $0.deallocate() }
         }
+        let stemCount = Gate.stems.count
         // Each chunk's last second, by the chunk it fades into, until that one is separated: up to four kept.
         var tails: [Int: [[Float]]] = [:]
         var tailOrder: [Int] = []
@@ -199,7 +181,12 @@ public final class GateFileStems: @unchecked Sendable {
 
         while running.load(ordering: .relaxed) {
             if let follow { _playhead.store(max(0, follow()), ordering: .relaxed) }
-            guard _active.load(ordering: .relaxed), let k = nextChunk() else {
+            guard _active.load(ordering: .relaxed), let k = tracks.nextUndone(from: chunkOf(_playhead.load(ordering: .relaxed), tracks)) else {
+                // Every chunk done: the decoded song is not needed any more.
+                if !left.isEmpty && tracks.nextUndone(from: 0) == nil {
+                    left = []
+                    right = []
+                }
                 publish(speed)
                 parker.park(nanos: 200_000_000)
                 continue
@@ -214,7 +201,8 @@ public final class GateFileStems: @unchecked Sendable {
             }
             let t0 = nanoTime()
             do {
-                try session.separate(left: inL, right: inR, into: out)
+                try session.separate(left: inL, right: inR, intoLeft: Array(out[0..<stemCount]),
+                                     intoRight: Array(out[stemCount..<2 * stemCount]))
             } catch {
                 setStatus(.failed(message: "SpectraGate stopped: \(messageOf(error))"))
                 break
@@ -226,11 +214,11 @@ public final class GateFileStems: @unchecked Sendable {
             speed = Float(audioNs / max(workNs, 1))
 
             let isLast = k == chunks - 1
-            let doneNext = doneBox.withLock { k + 1 < $0.count && $0[k + 1] }
+            let doneNext = k + 1 < chunks && tracks.isDone(k + 1)
             let head = tails.removeValue(forKey: k)
             tailOrder.removeAll { $0 == k }
             for (s, buf) in out.enumerated() {
-                let dst = stems[s]
+                let dst = tracks.channel(s % stemCount, s / stemCount)
                 // The first second: crossfaded with the chunk before, when its tail is at hand.
                 let finalEnd = isLast ? have : min(Gate.step, have)
                 for i in 0..<finalEnd {
@@ -257,28 +245,23 @@ public final class GateFileStems: @unchecked Sendable {
                 tailOrder.append(k + 1)
                 if tailOrder.count > 4 { tails.removeValue(forKey: tailOrder.removeFirst()) }
             }
-            doneBox.withLock { $0[k] = true }
+            tracks.markDone(k)
             publish(speed)
         }
         running.store(false, ordering: .releasing)
     }
 
-    private func publish(_ speed: Float) {
-        if case .failed = status { return }
-        let (count, here) = doneBox.withLock { d -> (Int, Bool) in
-            let k = chunkOf(_playhead.load(ordering: .relaxed))
-            return (d.filter { $0 }.count, k < d.count && d[k])
-        }
-        setStatus(.running(done: chunks == 0 ? 0 : Float(count) / Float(chunks), speed: speed, ahead: here))
+    /// The chunk whose final span holds `frame`.
+    private func chunkOf(_ frame: Int64, _ tracks: StemTracks) -> Int {
+        tracks.spanOf(Int(min(frame, Int64(Int.max / 2))))
     }
 
-    /// The first chunk not done at or after the playhead's, else the first not done at all.
-    private func nextChunk() -> Int? {
-        let from = chunkOf(_playhead.load(ordering: .relaxed))
-        return doneBox.withLock { d -> Int? in
-            if let k = d[from...].firstIndex(of: false) { return k }
-            return d.firstIndex(of: false)
-        }
+    private func publish(_ speed: Float) {
+        if case .failed = status { return }
+        guard let tracks else { return }
+        let count = tracks.doneCount
+        let here = tracks.isDone(chunkOf(_playhead.load(ordering: .relaxed), tracks))
+        setStatus(.running(done: Float(count) / Float(tracks.spans), speed: speed, ahead: here))
     }
 
     /// The whole file as 44.1 kHz stereo floats (a mono file on both sides).

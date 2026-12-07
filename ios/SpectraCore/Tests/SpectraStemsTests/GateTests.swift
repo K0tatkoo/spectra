@@ -59,6 +59,36 @@ extension StemsTests {
             }
         }
 
+        /// The stereo stems the player plays, channel by channel, against the trained model's own.
+        @Test func oneChunkInStereoMatchesTheTrainedModel() throws {
+            let n = Gate.chunk
+            let raw = try Data(contentsOf: GateFiles.fixture!)
+            let floats: [Float] = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+            let left = Array(floats[0..<n]), right = Array(floats[n..<2 * n])
+            let session = try GateSession.open(env: OrtEnvironment.getEnvironment(), modelFile: GateFiles.model!, threads: 4)
+            let outL = Gate.stems.map { _ in UnsafeMutablePointer<Float>.allocate(capacity: n) }
+            let outR = Gate.stems.map { _ in UnsafeMutablePointer<Float>.allocate(capacity: n) }
+            defer { (outL + outR).forEach { $0.deallocate() } }
+            try left.withUnsafeBufferPointer { l in
+                try right.withUnsafeBufferPointer { r in
+                    try session.separate(left: l.baseAddress!, right: r.baseAddress!, intoLeft: outL, intoRight: outR)
+                }
+            }
+            for (s, stem) in Gate.stems.enumerated() {
+                for (c, out) in [outL[s], outR[s]].enumerated() {
+                    let base = 2 * n + s * 2 * n + c * n
+                    var err = 0.0, ref = 0.0
+                    for i in 0..<n {
+                        let want = Double(floats[base + i])
+                        err += (Double(out[i]) - want) * (Double(out[i]) - want)
+                        ref += want * want
+                    }
+                    let sdr = 10 * log10(ref / max(err, 1e-30))
+                    #expect(sdr > 60, "\(stem.label) \(c == 0 ? "left" : "right") does not match the trained model (\(sdr) dB)")
+                }
+            }
+        }
+
         /// A whole file, ahead of the playhead: every chunk gets done, and the five stems add back up to the mix
         /// across the crossfades (to Float16's precision).
         @Test func aFileIsSeparatedEndToEndAndTheStemsSumToTheMix() throws {
@@ -118,6 +148,18 @@ extension StemsTests {
             }
             print("stems summed vs the mix: worst \(worst), peak \(peak)")
             #expect(worst < 0.01 * peak, "the stems do not add back up to the mix")
+
+            // In stereo too, channel by channel: what the player plays.
+            let tracks = try #require(gate.feed.tracks)
+            for (c, want) in [l, r].enumerated() {
+                var worstC: Float = 0
+                for i in 0..<frames {
+                    var sumC: Float = 0
+                    for s in 0..<Gate.stems.count { sumC += Float(tracks.channel(s, c)[i]) }
+                    worstC = max(worstC, abs(sumC - want[i]))
+                }
+                #expect(worstC < 0.01 * peak, "channel \(c)'s stems do not add back up to it (\(worstC))")
+            }
         }
     }
 }
