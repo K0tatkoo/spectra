@@ -59,6 +59,14 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
         set { onHopBox.withLock { $0 = newValue.map(HopCallback.init) } }
     }
 
+    private let styleBox = Mutex<SongStyle?>(nil)
+    /// The kind of music, for the lanes' routing (`StemRouting`), from the worker's next read on. Nil: the model's
+    /// own split (the tests); the Stems page always sets one.
+    public var songStyle: SongStyle? {
+        get { styleBox.withLock { $0 } }
+        set { styleBox.withLock { $0 = newValue } }
+    }
+
     private let _cleanFrom = Atomic<Int64>(Int64(LiveGateSeparator.warmupFrames))
     public var cleanFrom: Int64 { _cleanFrom.load(ordering: .acquiring) }
 
@@ -172,6 +180,7 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
             }
             readPos += Int64(n)
 
+            stream.style = songStyle
             let before = stream.frame
             let t0 = nanoTime()
             // readPlanar lays the n left samples first and the n right ones straight after them.

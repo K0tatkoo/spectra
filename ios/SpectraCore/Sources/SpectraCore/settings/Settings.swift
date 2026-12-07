@@ -43,6 +43,26 @@ public enum StemEngine: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// The kind of music playing, for Spectra's own stem models (SpectraGate): the models do not know genres, so
+/// this re-routes what they separated the way that kind of music usually is. The lanes still add up to the mix.
+public enum SongStyle: String, CaseIterable, Codable, Sendable {
+    /// As the model separates it.
+    case any = "ANY"
+    /// Electronic music: what the model calls instruments is nearly always a synth, so most of it joins Synth.
+    case electronic = "ELECTRONIC"
+    /// Bands and acoustic music: what the model calls synth is nearly always keys or guitars, so most of it joins
+    /// Instruments.
+    case band = "BAND"
+
+    public var label: String {
+        switch self {
+        case .any: "Any music"
+        case .electronic: "Electronic"
+        case .band: "Band & acoustic"
+        }
+    }
+}
+
 /// The model that separates the mic and other apps, live, on the Stems page.
 public enum LiveStemEngine: String, CaseIterable, Codable, Sendable {
     /// Spectra's own live model (live2a, trained on clean data): five stems, synth included, 46 ms behind the sound.
@@ -515,6 +535,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var stemEngine: StemEngine = .gate
     /// Which model separates the mic and other apps, live: Spectra's own SpectraGate live, or StemgenRT. iOS only.
     public var liveStemEngine: LiveStemEngine = .gate
+    /// The kind of music playing, for the SpectraGate models (`SongStyle`). iOS only.
+    public var songStyle: SongStyle = .any
     /// Draw each Stems lane at its real loudness (against the loudest lane), with its level under the mix beside
     /// its name, rather than every lane scaled to full height. Off, a faint leftover looks as big as the kick.
     public var stemTrueLevel: Bool = true

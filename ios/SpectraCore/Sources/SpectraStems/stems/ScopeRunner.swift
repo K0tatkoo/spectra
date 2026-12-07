@@ -268,7 +268,21 @@ public final class ScopeRunner: @unchecked Sendable {
 
     private func feedStems(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>, _ frames: Int,
                            _ wanted: Bool, _ s: Settings, _ blockMs: Float) {
-        let file = s.stemEngine == .gate ? fileBox.withLock({ $0 }) : nil
+        var file = s.stemEngine == .gate ? fileBox.withLock({ $0 }) : nil
+        // Another kind of music: the song is separated again for it, from the playhead. The old worker is let go off
+        // this thread, since it may still be decoding the file.
+        if let current = file, current.stems.style != s.songStyle {
+            let next = current.stems.restyled(s.songStyle)
+            let old = fileBox.withLock { box -> GateFileStems? in
+                let o = box?.stems
+                if let b = box { box = FileSource(stems: next, playhead: b.playhead) }
+                return o
+            }
+            if let old { DispatchQueue.global(qos: .utility).async { old.stop() } }
+            next.want(current.playhead())
+            file = FileSource(stems: next, playhead: current.playhead)
+            filePos = nil
+        }
         // SpectraGate works through the whole song whichever page shows, once picked: it is done once, and
         // then the Stems page has it all. Only choosing the live model in Settings stops it.
         if let file {
@@ -337,6 +351,7 @@ public final class ScopeRunner: @unchecked Sendable {
             resampler.reset()
         }
         guard let sep, sep.isRunning else { return }
+        (sep as? LiveGateSeparator)?.songStyle = s.songStyle
         updateSplitter(sep, s)
 
         let need = resampler.maxOutput(frames)

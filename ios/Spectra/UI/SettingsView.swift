@@ -165,6 +165,9 @@ struct SettingsView: View {
                             ForEach(LiveStemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
                     }
+                    Picker("Song style", selection: $model.settings.songStyle) {
+                        ForEach(SongStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     Toggle("Lanes at their real loudness", isOn: $model.settings.stemTrueLevel)
                     Picker("Lane colours", selection: $model.settings.stemColors) {
                         ForEach(StemColors.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -186,7 +189,11 @@ struct SettingsView: View {
                         + "uploaded. SpectraGateLive2a is Spectra's own live model: the same five lanes, from the last three "
                         + "seconds of music, 46 ms behind the sound. StemgenRT is 2.9 ms behind but splits only vocals, "
                         + "instruments, bass/808 and drums; with it, the synth lane takes synth leads and pads out of the "
-                        + "vocals and instruments stems, tuned for electronic music, hardstyle above all.")
+                        + "vocals and instruments stems, tuned for electronic music, hardstyle above all. Song style tells "
+                        + "Spectra's own models what kind of music is playing, since they cannot tell: Electronic moves most "
+                        + "of Instruments into Synth, Band & acoustic most of Synth into Instruments, and with either model "
+                        + "the Bass/808 lane keeps only the bass itself, below about a kilohertz. Changing it separates a "
+                        + "file again.")
                 }
 
                 Section {

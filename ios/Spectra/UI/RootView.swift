@@ -389,6 +389,14 @@ private struct StemHoldToggles: View {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
                     Menu {
+                        if gate || liveGate {
+                            Section("Song style") {
+                                ForEach(SongStyle.allCases, id: \.self) { style in
+                                    Toggle(style.label, isOn: Binding(get: { model.settings.songStyle == style },
+                                                                      set: { if $0 { model.settings.songStyle = style } }))
+                                }
+                            }
+                        }
                         Section("Lane colours") {
                             ForEach(StemColors.allCases, id: \.self) { preset in
                                 Toggle(isOn: Binding(get: { model.settings.stemColors == preset },

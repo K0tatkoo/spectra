@@ -179,7 +179,7 @@ final class AudioEngine: @unchecked Sendable {
         // A file: the Stems page shows it separated ahead of the playhead (SpectraGate), at the player's own
         // place. Separation starts right away, while the song still sits paused, so it is ready when played.
         if let file = cap as? FileCapture {
-            scopes.attachFile(file.url, separateNow: s.stemEngine == .gate) { [weak file] in file?.playheadAt44k ?? 0 }
+            scopes.attachFile(file.url, separateNow: s.stemEngine == .gate, style: s.songStyle) { [weak file] in file?.playheadAt44k ?? 0 }
         }
         let scopeL = MonoRing(size: Self.scopeSpan)
         let scopeR = MonoRing(size: Self.scopeSpan)
@@ -416,8 +416,8 @@ protocol HeldScopes: AnyObject {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float)
     /// The file that is playing (nil: none), and where the player is in it, in 44.1 kHz frames.
-    /// `separateNow`: start separating it at once, before it plays.
-    func attachFile(_ url: URL?, separateNow: Bool, playhead: @escaping @Sendable () -> Int64)
+    /// `separateNow`: start separating it at once, before it plays. `style`: the kind of music, for the lanes.
+    func attachFile(_ url: URL?, separateNow: Bool, style: SongStyle, playhead: @escaping @Sendable () -> Int64)
     var latest: ScopeFrame? { get }
     var latestNes: NesReading? { get }
     /// SpectraGate's progress over the attached file, from any thread; nil when it is not separating one.
@@ -429,7 +429,7 @@ protocol HeldScopes: AnyObject {
 final class NoScopes: HeldScopes {
     func process(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>?, frames: Int,
                  wants: ScopeWants, settings: Settings, blockMs: Float) {}
-    func attachFile(_ url: URL?, separateNow: Bool, playhead: @escaping @Sendable () -> Int64) {}
+    func attachFile(_ url: URL?, separateNow: Bool, style: SongStyle, playhead: @escaping @Sendable () -> Int64) {}
     var latest: ScopeFrame? { nil }
     var latestNes: NesReading? { nil }
     var fileStemsInfo: StemsInfo? { nil }

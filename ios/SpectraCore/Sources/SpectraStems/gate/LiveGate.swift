@@ -107,8 +107,20 @@ public final class LiveGateStream {
     private var wsum = [Float](repeating: 0, count: LiveGate.nFft)
     /// The samples just made final, planar: stem after stem, `LiveGate.hop` each.
     private var out: [Float]
-    private var estRe = [Float](repeating: 0, count: LiveGate.stems.count)
-    private var estIm = [Float](repeating: 0, count: LiveGate.stems.count)
+    /// One bin's five stem values, for the routing.
+    private let estRe = UnsafeMutablePointer<Float>.allocate(capacity: LiveGate.stems.count)
+    private let estIm = UnsafeMutablePointer<Float>.allocate(capacity: LiveGate.stems.count)
+    private var routing: StemRouting?
+    /// The kind of music, for the lanes' routing (`StemRouting`), from the next frame on. Nil: the model's own
+    /// split, untouched (what the tests hold to the trained model). The app always sets one.
+    public var style: SongStyle? {
+        get { routing?.style }
+        set {
+            if newValue != routing?.style {
+                routing = newValue.map { StemRouting(style: $0, bins: LiveGate.bins, nFft: LiveGate.nFft, rate: LiveGate.sampleRate) }
+            }
+        }
+    }
 
     // The level: the last four seconds, per channel, and their running sums.
     private var levelL = [Float](repeating: 0, count: LiveGate.levelWindow)
@@ -125,6 +137,11 @@ public final class LiveGateStream {
     private var filled = 0
     /// Network time of the frames so far, for the separator's load figure.
     public private(set) var networkNanos: Int64 = 0
+
+    deinit {
+        estRe.deallocate()
+        estIm.deallocate()
+    }
 
     private init(session: ORTSession, runOptions: ORTRunOptions, tensors: [FloatTensor], feeds: NSDictionary, pins: NSDictionary) {
         self.session = session
@@ -306,7 +323,7 @@ public final class LiveGateStream {
         slot = (slot + 1) % LiveGate.slots
         filled = min(filled + 1, LiveGate.slots)
 
-        // Masks × the raw spectrum, mixture consistency, and the two channels averaged.
+        // Masks × the raw spectrum, mixture consistency, the lanes' routing, and the two channels averaged.
         for f in 0..<bins {
             for s in 0..<stems {
                 monoRe[s * bins + f] = 0
@@ -326,8 +343,13 @@ public final class LiveGateStream {
                 }
                 let lr = (xr - sr) / Float(stems), li = (xi - si) / Float(stems)
                 for s in 0..<stems {
-                    monoRe[s * bins + f] += 0.5 * (estRe[s] + lr)
-                    monoIm[s * bins + f] += 0.5 * (estIm[s] + li)
+                    estRe[s] += lr
+                    estIm[s] += li
+                }
+                routing?.apply(estRe, estIm, bin: f)
+                for s in 0..<stems {
+                    monoRe[s * bins + f] += 0.5 * estRe[s]
+                    monoIm[s * bins + f] += 0.5 * estIm[s]
                 }
             }
         }

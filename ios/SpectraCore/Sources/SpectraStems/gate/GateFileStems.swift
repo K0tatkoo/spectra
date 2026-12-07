@@ -36,13 +36,22 @@ public final class GateFileStems: @unchecked Sendable {
     /// Where the player is, in 44.1 kHz frames, read by the worker before it picks each chunk. Nil: only `want`.
     private let follow: (@Sendable () -> Int64)?
 
+    /// The kind of music the lanes are routed for (`StemRouting`). A different one is a new separation: `restyled`.
+    public let style: SongStyle
+
     public init(fileURL: URL, modelFile: URL, threads: Int = 2, hooks: any StemWorkerHooks = .none,
-                playhead: (@Sendable () -> Int64)? = nil) {
+                playhead: (@Sendable () -> Int64)? = nil, style: SongStyle = .any) {
         self.fileURL = fileURL
         self.modelFile = modelFile
         self.threads = threads
         self.hooks = hooks
         self.follow = playhead
+        self.style = style
+    }
+
+    /// The same file, to be separated again for another kind of music.
+    public func restyled(_ style: SongStyle) -> GateFileStems {
+        GateFileStems(fileURL: fileURL, modelFile: modelFile, threads: threads, hooks: hooks, playhead: follow, style: style)
     }
 
     deinit { stop() }
@@ -165,6 +174,7 @@ public final class GateFileStems: @unchecked Sendable {
         let session: GateSession
         do {
             session = try GateSession.open(env: try OrtEnvironment.getEnvironment(), modelFile: modelFile, threads: threads)
+            session.style = style
         } catch {
             setStatus(.failed(message: "The SpectraGate model could not be loaded: \(messageOf(error))"))
             running.store(false, ordering: .releasing)

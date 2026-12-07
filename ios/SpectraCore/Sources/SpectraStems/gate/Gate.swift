@@ -72,6 +72,24 @@ public final class GateSession {
     private var monoIm: [Float]
     private var ola = [Float](repeating: 0, count: Gate.chunk + Gate.nFft)
     private let wsum: [Float]
+    private let binRe = UnsafeMutablePointer<Float>.allocate(capacity: Gate.stems.count)
+    private let binIm = UnsafeMutablePointer<Float>.allocate(capacity: Gate.stems.count)
+    private var routing: StemRouting?
+    /// The kind of music, for the lanes' routing (`StemRouting`), from the next chunk on. Nil: the model's own
+    /// split, untouched (what the tests hold to the trained model). The app always sets one.
+    public var style: SongStyle? {
+        get { routing?.style }
+        set {
+            if newValue != routing?.style {
+                routing = newValue.map { StemRouting(style: $0, bins: Gate.bins, nFft: Gate.nFft, rate: Gate.sampleRate) }
+            }
+        }
+    }
+
+    deinit {
+        binRe.deallocate()
+        binIm.deallocate()
+    }
 
     private init(session: ORTSession, runOptions: ORTRunOptions, feeds: NSDictionary, pins: NSDictionary,
                  features: UnsafeMutablePointer<Float>, masks: UnsafeMutablePointer<Float>) {
@@ -152,7 +170,7 @@ public final class GateSession {
         // 3. The network.
         try runPinned(session, feeds, pins, runOptions)
 
-        // 4. Masks × spectrum, mixture consistency, and the two channels averaged, per bin.
+        // 4. Masks × spectrum, mixture consistency, the lanes' routing, and the two channels averaged, per bin.
         let stems = Gate.stems.count
         let plane = bins * frames // one (stem, channel) slab of the masks, laid out (bin, frame)
         var estRe = [Float](repeating: 0, count: stems * Gate.channels)
@@ -179,9 +197,14 @@ public final class GateSession {
                     }
                     let lr = (xr - sr) / Float(stems), li = (xi - si) / Float(stems)
                     for s in 0..<stems {
+                        binRe[s] = estRe[s * Gate.channels + c] + lr
+                        binIm[s] = estIm[s * Gate.channels + c] + li
+                    }
+                    routing?.apply(binRe, binIm, bin: f)
+                    for s in 0..<stems {
                         let cellBase = (s * frames + t) * bins + f
-                        monoRe[cellBase] += 0.5 * (estRe[s * Gate.channels + c] + lr)
-                        monoIm[cellBase] += 0.5 * (estIm[s * Gate.channels + c] + li)
+                        monoRe[cellBase] += 0.5 * binRe[s]
+                        monoIm[cellBase] += 0.5 * binIm[s]
                     }
                 }
             }

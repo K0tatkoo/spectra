@@ -136,6 +136,53 @@ extension StemsTests {
             }
         }
 
+        /// The lanes' routing (`StemRouting`) on the fixture, per song style: the lanes still add up to the mix,
+        /// the Bass/808 lane holds nothing above 1.4 kHz, and Electronic / Band & acoustic move most of one lane
+        /// into the other.
+        @Test(arguments: [SongStyle?.none, .any, .electronic, .band])
+        func theRoutingKeepsTheSumAndMovesWhatItShould(_ style: SongStyle?) throws {
+            let (n, mix, _) = try LiveGateFiles.load()
+            let stream = try LiveGateStream.open(env: OrtEnvironment.getEnvironment(), modelFile: LiveGateFiles.model!, threads: 1)
+            stream.style = style
+            var lanes = [[Float]](repeating: [], count: 5)
+            let count = min(n, 5 * LiveGate.sampleRate)
+            try mix.withUnsafeBufferPointer { m in
+                try stream.feed(left: m.baseAddress!, right: m.baseAddress! + n, count: count) { out, hop in
+                    for s in 0..<5 { lanes[s].append(contentsOf: UnsafeBufferPointer(start: out + s * hop, count: hop)) }
+                }
+            }
+            var worst: Float = 0
+            for i in 0..<lanes[0].count {
+                let sum = (0..<5).reduce(Float(0)) { $0 + lanes[$1][i] }
+                worst = max(worst, abs(sum - 0.5 * (mix[i] + mix[n + i])))
+            }
+            #expect(worst < 1e-4, "\(String(describing: style)): the lanes do not add up to the mix (off by \(worst))")
+            // Energy per lane, and the bass lane's above 1.6 kHz against its own.
+            func energy(_ x: [Float]) -> Double { x.reduce(0.0) { $0 + Double($1) * Double($1) } }
+            let e = lanes.map(energy)
+            let fft = Fft(size: 4096)
+            var hi = 0.0, all = 0.0
+            var re = [Float](repeating: 0, count: 4096), im = [Float](repeating: 0, count: 4096)
+            for start in stride(from: 0, to: lanes[3].count - 4096, by: 2048) {
+                for i in 0..<4096 {
+                    re[i] = lanes[3][start + i] * Float(0.5 - 0.5 * cos(2 * Double.pi * Double(i) / 4096))
+                    im[i] = 0
+                }
+                fft.transform(&re, &im)
+                for f in 0..<2049 {
+                    let p = Double(re[f] * re[f] + im[f] * im[f])
+                    all += p
+                    if Double(f) * 44_100 / 4096 > 1600 { hi += p }
+                }
+            }
+            let bassHigh = 10 * log10(hi / max(all, 1e-30))
+            print(String(format: "  %@: vocals %.2e synth %.2e instruments %.2e bass %.2e drums %.2e · bass above 1.6 kHz %.1f dB",
+                         style?.label ?? "the model's own", e[0], e[1], e[2], e[3], e[4], bassHigh))
+            if style != nil { #expect(bassHigh < -60, "the Bass/808 lane still holds \(bassHigh) dB above 1.6 kHz") }
+            if style == .electronic { #expect(e[2] < e[1] * 0.2, "Electronic left Instruments at \(e[2]) against Synth \(e[1])") }
+            if style == .band { #expect(e[1] < e[2] * 0.2, "Band & acoustic left Synth at \(e[1]) against Instruments \(e[2])") }
+        }
+
         /// How long a frame takes on this machine with 1, 2 and 4 threads (printed; a phone is measured in the app).
         @Test func speedByThreads() throws {
             let (n, mix, _) = try LiveGateFiles.load()
