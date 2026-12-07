@@ -2247,6 +2247,39 @@ other apps"); files keep SpectraGateV11.
   - Or Core ML on the Neural Engine, with the keys and values as the model's
     state (iOS 18's stateful models).
 
+**live2a on Core ML (2026-12-07, after the owner's phone read load 0.92 on
+the ONNX step).** `tools/export_spectragate_coreml.py` writes the same step as
+a stateful Core ML model: the 255 slots of keys and values are the model's own
+state (fp16, as Core ML requires), the app passes the slot to write, and the
+step writes the new frame there in place after attending. The app runs it on
+the CPU in fp16; the ONNX file stays as the fallback for a build without it.
+- *Measured on the iPhone 17 Pro Max* (A19 Pro), per 11.6 ms frame, through
+  the app's own stream: Core ML 4.6 ms (network 4.2), ONNX Runtime 7.0 ms
+  (network 6.6). The plain step, before the stream around it: 4.3 against
+  8.1 ms.
+  - The GPU was no help: 8.3 ms. It pays a dispatch for each of the step's
+    ~1,000 small operations, one frame at a time.
+  - The Neural Engine cannot take the model at all: it cannot hold the
+    state's in-place write.
+  - fp32 arithmetic (still fp16 state) was slowest: 11.7–13.2 ms. Each
+    write then casts the whole cache to fp32 and back.
+- *Checked* against the model's own stream: the step in PyTorch 85 dB under
+  the mix. The Core ML file on the CPU 62.7 dB (fp16 rounding is the error),
+  on the GPU 70.8. The app's Swift stream on Core ML 63.0 dB, worker and all
+  (`LiveGateTests`, both backends).
+- *Three traps, each found by a wrong number:*
+  - fp16 overflows on a band's sum of squared features (4.4 million; fp16
+    stops at 65,504), which read 9 dB. Every RMS norm now divides by the
+    vector's own peak before squaring, with eps scaled to match. The same
+    value in exact arithmetic, and a silent vector still comes out 0.
+  - `const / tensor` converts to Core ML's `inverse`, which adds 1e-4 to the
+    divisor: 55 dB instead of 83, even in fp32. It is now a tensor over a
+    tensor (`real_div`).
+  - A tensor-indexed write (`buf[:, :, slot] = k`) converts, but the
+    converter drops it from the state, so the cache stays zero (6 dB). A
+    slice with a start taken from the input (`buf[:, :, at:at + 1] = k`)
+    becomes a real `slice_update` on the state.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
