@@ -2197,6 +2197,56 @@ nothing.
   ours trails the app (37 % of the band against 50 %): the next run's
   target.
 
+**live2a on the iPhone's live input (2026-12-07, the owner: "put live2a on
+the iPhone live input").** Named SpectraGateLive2a in the app, it separates
+the mic and other apps, five lanes with synth its own, 46 ms behind the
+sound. StemgenRT stays as the other choice in Settings ("Model for mic and
+other apps"); files keep SpectraGateV11.
+- *The export* (`tools/export_spectragate_live.py`): one streaming step a
+  call, a frame (512 samples, 11.6 ms) in, its masks out. Each block's
+  time-attention keys and values of the 255 frames before it go in, and the
+  new frame's come out. The app keeps those 255 slots as a ring, inside the
+  input tensors themselves, and writes each new frame into the oldest slot
+  in place. Nothing is copied from one frame to the next.
+  - The ring works because the keys are kept already rotated, each by its
+    frame's absolute position. Rotary attention only ever sees the
+    difference of two positions, so the slots' order does not matter. The
+    angle is reduced mod 2π in double precision, so an hours-long stream
+    loses nothing.
+  - Around the step, the app does what `separate_streaming` does: the level
+    of the last 4 s, the STFT of the frame, masks on the raw spectrum,
+    mixture consistency, and the overlap-added inverse STFT.
+- *Checked:* the step as model.py has it, the faster rewrite and the ONNX
+  file all match the model's own stream (`separate_streaming`, one frame at a
+  time) to 85 dB under the mix. The Swift stream matches the same fixture to
+  80–115 dB under the mix, fed in uneven pieces, past the ring's first wrap
+  (`LiveGateTests`). An SDR would mislead on the fixture's near-silent stems
+  (vocals and other at −68 dB: 1e-7 of float rounding reads as 57 dB).
+- *Speed* (one thread, frame time against the 11.6 ms a frame lasts):
+  - The first export: 7.5 ms on the desktop, 8.3 ms network on the Mac
+    (M1 Pro).
+  - The rewrite cut the operations from 1,950 to 760 after ONNX Runtime's
+    optimiser: the bands' encoders and decoders in 8 width groups, and
+    rotary in rotate-half form. Keys are stored transposed. It was barely
+    faster: 6.9 ms on the desktop, 8.9 ms network on the Mac.
+  - What is left is mostly memory. Each frame reads 88 MB of kept keys and
+    values (256 frames × 56 bands × 8 blocks) and ~35 MB of decoder weights
+    (most of the model's 10.5 M parameters).
+  - Half precision does not help on ONNX Runtime's CPU: the same speed, or
+    up to 5× slower for the batched products.
+  - A second thread made it slower on the Mac (20 ms a frame). The graph is
+    hundreds of small steps, and waking a thread for each costs more than
+    it saves. So the app always runs it on one thread.
+  - The simulator, sharing the Mac with the app's drawing, could not keep up
+    (load 1.17, skipping).
+  - On the phone (A19 Pro, faster cores): to be read off the Stems page's
+    footer.
+- *If the phone is too slow or too warm:*
+  - Two frames a call: weights and the kept keys read once per two frames.
+    It costs 11.6 ms more latency.
+  - Or Core ML on the Neural Engine, with the keys and values as the model's
+    state (iOS 18's stateful models).
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
