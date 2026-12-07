@@ -125,3 +125,47 @@ extension StemsTests {
         }
     }
 }
+
+/// A diagnostic, off unless asked for: a song file through the app's own file separation (`GateFileStems`,
+/// SpectraGateV11 with the lanes' routing) once per Song style, each lane's level printed in dB under the mix,
+/// window by window. SPECTRA_DIAG_FILE = the song, SPECTRA_DIAG_SECONDS = how much of it from the start.
+extension StemsTests {
+    @Suite(.enabled(if: LaneDiag.env["SPECTRA_DIAG_FILE"] != nil && GateFiles.model != nil))
+    struct FileLaneDiagnostics {
+        @Test func fileLanesPerSongStyle() throws {
+            let url = URL(fileURLWithPath: LaneDiag.env["SPECTRA_DIAG_FILE"]!)
+            let seconds = Double(LaneDiag.env["SPECTRA_DIAG_SECONDS"] ?? "24")!
+            let window = Double(LaneDiag.env["SPECTRA_DIAG_WINDOW"] ?? "2")!
+            let n = Int(seconds * Double(Gate.sampleRate))
+            for style in SongStyle.allCases {
+                let gate = GateFileStems(fileURL: url, modelFile: GateFiles.model!, threads: 4, style: style)
+                gate.setActive(true)
+                gate.want(0)
+                gate.start()
+                while !(gate.length > 0 && stride(from: 0, to: n, by: Gate.step).allSatisfy { gate.isReady(at: Int64($0)) }) {
+                    if case let .failed(message) = gate.status { Issue.record("\(message)"); return }
+                    Thread.sleep(forTimeInterval: 0.2)
+                }
+                gate.stop()
+                var lanes: [[Float]] = []
+                for stem in Gate.stems {
+                    var x = [Float](repeating: 0, count: n)
+                    _ = x.withUnsafeMutableBufferPointer { gate.read(stem, from: 0, count: n, into: $0.baseAddress!) }
+                    lanes.append(x)
+                }
+                print("== \(style.label): dB under the mix, per \(window) s — " + Gate.stems.map(\.label).joined(separator: " / "))
+                let w = Int(window * Double(Gate.sampleRate))
+                for k in 0..<(n / w) {
+                    let r = k * w..<(k + 1) * w
+                    var mix = 0.0
+                    for i in r { var m: Float = 0; for l in lanes { m += l[i] }; mix += Double(m * m) }
+                    let row = lanes.map { l -> String in
+                        let e = r.reduce(0.0) { $0 + Double(l[$1] * l[$1]) }
+                        return String(format: "%7.1f", 10 * log10(max(e, 1e-20) / max(mix, 1e-20)))
+                    }
+                    print(String(format: "%5.0f s ", Double(k) * window) + row.joined(separator: " "))
+                }
+            }
+        }
+    }
+}

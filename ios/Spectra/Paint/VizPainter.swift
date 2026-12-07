@@ -701,7 +701,6 @@ final class VizPainter {
             }
             return
         }
-        let load = String(format: "%.2f", info.load)
         let synth = info.synth
         // Above 1 the phone separates a second of music in more than a second.
         // It still works — the separator skips to the present — but say so,
@@ -712,11 +711,11 @@ final class VizPainter {
         else if slow { left = "slower than the music — skipping" }
         else if synth != nil { left = "on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per \(String(format: "%.1f", info.hopMs)) ms" }
         else { left = "separated on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per \(String(format: "%.1f", info.hopMs)) ms" }
-        let right: String
-        if synth?.state == .running, let synth { right = "load \(load) · synth \(String(format: "%.2f", synth.load))" }
-        else if slow { right = "load \(load)" }
-        else { right = "load \(load) · \(ktRoundToInt(s.scopeWindowMs)) ms" }
-        let rightText = ctx.resolve(mono(right, 9, palette.textFaint))
+        let faint = palette.textFaint
+        var right = mono("load ", 9, faint) + loadFigure(info.load)
+        if synth?.state == .running, let synth { right = right + mono(" · synth ", 9, faint) + loadFigure(synth.load) }
+        else if !slow { right = right + mono(" · \(ktRoundToInt(s.scopeWindowMs)) ms", 9, faint) }
+        let rightText = ctx.resolve(right)
         let leftText = ctx.resolve(mono(left, 9, slow || synth?.state == .failed ? palette.warn : palette.textFaint))
         ctx.draw(rightText, at: CGPoint(x: r.maxX, y: r.maxY - 2), anchor: .bottomTrailing)
         // Whatever does not fit beside the load readout is dropped, not drawn over it.
@@ -725,6 +724,19 @@ final class VizPainter {
             ctx.draw(leftText, at: CGPoint(x: r.minX, y: r.maxY - 2), anchor: .bottomLeading)
         }
     }
+
+    /// A load figure, blinking when the phone is near its limit: orange past 0.92, red past 0.98 (the owner's
+    /// thresholds, 2026-12-07), judged on the figure as shown, so "0.92" itself never blinks. A hard blink, twice
+    /// a second, not a pulse; between blinks the figure keeps the footer's grey, so it stays readable.
+    private func loadFigure(_ load: Float) -> Text {
+        let shown = (load * 100).rounded()
+        let alarm: UInt32? = shown > 98 ? palette.bad : shown > 92 ? orange : nil
+        let lit = Int(Date.timeIntervalSinceReferenceDate / 0.25) % 2 == 0
+        return mono(String(format: "%.2f", shown / 100), 9, alarm.map { lit ? $0 : palette.textFaint } ?? palette.textFaint)
+    }
+
+    /// Orange, at 4.5:1 or better on either theme's background (the palette's `warn` is amber, and reads as yellow).
+    private var orange: UInt32 { palette.isDark ? 0xFFFF9A3C : 0xFFA84A06 }
 
     /// The Waveform page in "hold still" mode: one lane, the mix, locked to its loudest note. The trace comes
     /// normalised to its own peak, so `height` is a plain zoom (1: peak at the lane's edge).
