@@ -90,9 +90,10 @@ class Rotary(nn.Module):
 
 
 def rope(x: torch.Tensor, cis: torch.Tensor) -> torch.Tensor:
-    """Rotates each (even, odd) pair of x (..., n, dim) by its position's angle: one complex multiply."""
-    xc = torch.view_as_complex(x.reshape(*x.shape[:-1], -1, 2).contiguous())
-    return torch.view_as_real(xc * cis).flatten(-2)
+    """Rotates each (even, odd) pair of x (..., n, dim) by its position's angle: one complex multiply, in float32
+    (complex numbers have no bf16; under bf16 autocast x comes in bf16 and goes back out so)."""
+    xc = torch.view_as_complex(x.float().reshape(*x.shape[:-1], -1, 2).contiguous())
+    return torch.view_as_real(xc * cis).flatten(-2).to(x.dtype)
 
 
 class Attention(nn.Module):
@@ -226,7 +227,7 @@ class StemsNet(nn.Module):
         for blk in self.blocks:
             h = blk(h)
         masks = [dec(h[:, i]).view(b, t, e - a, c, 2, cfg.stems) for i, (dec, (a, e)) in enumerate(zip(self.dec, self.edges))]
-        mask = torch.cat(masks, 2).permute(0, 5, 3, 2, 1, 4).contiguous()  # (B, S, C, F, T, 2)
+        mask = torch.cat(masks, 2).permute(0, 5, 3, 2, 1, 4).float().contiguous()  # (B, S, C, F, T, 2), float32
         est = torch.view_as_complex(mask) * spec.unsqueeze(1)
         est = est + (spec.unsqueeze(1) - est.sum(1, keepdim=True)) / cfg.stems
         return self.istft(est, n) * scale.unsqueeze(1)

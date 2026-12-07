@@ -2280,6 +2280,34 @@ the CPU in fp16; the ONNX file stays as the fallback for a build without it.
     slice with a start taken from the input (`buf[:, :, at:at + 1] = k`)
     becomes a real `slice_update` on the state.
 
+**Training in bf16 (2026-12-08, the owner: "try bf16 + raise the power limit /
+clocks").** `train_stems.py --precision` (default `auto`: bf16 on CUDA, fp32 on
+a CPU) runs the network under bf16 autocast. The weights, the optimiser, the
+STFTs, the masks and the loss stay float32. Rotary positions and the complex
+masks are cast to float32 first: complex numbers have no bf16. In fp32 both
+casts do nothing, so fp32 runs are bit for bit as before.
+- *Speed on the RTX 4060 Ti* (base model, batch 4 × 4 s, a guard's forward
+  as live2): fp32/TF32 0.822 s a step and 9.9 GB at peak, bf16 0.633 s and
+  7.9 GB (`--bench --device cuda`). In a real fine-tune with data loading:
+  0.840 against 0.653 s (1.29×). Batch 8 still does not fit: 15.5 GB at
+  peak spills into shared memory, 3.2 s a step.
+- *It learns the same:* two 800-step fine-tunes of live2a, the same data and
+  seed: held-out mean SDR 9.587 / 9.586 dB at step 400, 9.561 / 9.559 at
+  800; training loss over the last 150 steps 0.68714 / 0.68716; every 50-step
+  loss within 0.1 %.
+- *Not a power limit:* this model draws ~114 W of the card's 165. Raising the
+  limit to 195 W (`nvidia-smi -pl 195`, the card's maximum; it resets on a
+  reboot) changed nothing. The core sits at 2835 MHz with "Reliability"
+  (the voltage limit) as the clock's limiter, not power or heat. A higher
+  clock needs an offset on the voltage-frequency curve (MSI Afterburner).
+  The 31 h the card logged power-capped came from earlier runs.
+- *GeForce's half-rate tensor maths:* bf16 with float32 sums, which this
+  uses, runs at half the rate of float16 sums on GeForce cards (44 against 88
+  TFLOPS here). The unlock modules people publish (a kernel module before
+  NVIDIA's driver, or a pre-boot UEFI driver on Windows) are confirmed on the
+  4090, not the 4060 Ti, and are left alone. The step is mostly small
+  operations, not matrix maths, so they would not double it anyway.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

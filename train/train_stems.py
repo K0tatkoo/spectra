@@ -66,32 +66,58 @@ def atomic_save(obj, path: Path):
     os.replace(tmp, path)
 
 
+def autocast(dev: torch.device, precision: str):
+    """bf16 mixed precision (the weights, the STFTs and the loss stay float32), or nothing."""
+    return torch.autocast(device_type=dev.type, dtype=torch.bfloat16, enabled=precision == "bf16")
+
+
 def bench(args):
+    """Times a training step on made-up audio (no data loading): the network, the loss, the backward pass and the
+    optimiser, with --causal/--context as a live model and --bench-guard as a run with a guard model's forward."""
     torch.set_flush_denormal(True)
     torch.set_num_threads(args.threads)
+    dev = torch.device(args.device)
+    if dev.type == "cuda":
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
     cfg = ModelConfig.preset(args.preset)
-    net = StemsNet(cfg)
+    if args.causal:
+        cfg = dataclasses.replace(cfg, causal=True, context=args.context, ahead=args.ahead)
+    net = StemsNet(cfg).to(dev)
+    guard = StemsNet(ModelConfig.preset(args.preset)).to(dev).eval() if args.bench_guard else None
     params = sum(p.numel() for p in net.parameters())
     opt = torch.optim.AdamW(net.parameters(), lr=1e-4)
     n = int(args.seconds * RATE)
     g = torch.Generator().manual_seed(0)
-    mix_stems = torch.randn(args.batch, cfg.stems, 2, n, generator=g) * 0.1
+    mix_stems = (torch.randn(args.batch, cfg.stems, 2, n, generator=g) * 0.1).to(dev)
     mix = mix_stems.sum(1)
     times = []
     for i in range(args.bench_steps + 2):
+        if dev.type == "cuda":
+            torch.cuda.synchronize()
         t0 = time.perf_counter()
         m, s = normalised(mix, mix_stems)
-        loss, _ = stems_loss(net(m), s)
+        with autocast(dev, args.precision):
+            est = net(m)
+            loss, _ = stems_loss(est, s)
+            if guard is not None:
+                with torch.no_grad():
+                    gt = guard(m)
+                loss = loss + 0.5 * stems_loss(est, gt)[0]
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
+        if dev.type == "cuda":
+            torch.cuda.synchronize()
         if i >= 2:  # the first steps warm the allocator and kernels up
             times.append(time.perf_counter() - t0)
     per = sum(times) / len(times)
-    print(json.dumps({"preset": args.preset, "params_m": round(params / 1e6, 2), "threads": args.threads,
-                      "batch": args.batch, "seconds": args.seconds, "s_per_step": round(per, 2),
-                      "audio_s_per_wall_s": round(args.batch * args.seconds / per, 2),
-                      "steps_per_day": int(86400 / per)}))
+    print(json.dumps({"preset": args.preset, "params_m": round(params / 1e6, 2), "device": args.device,
+                      "precision": args.precision, "causal": args.causal, "guard": args.bench_guard,
+                      "threads": args.threads, "batch": args.batch, "seconds": args.seconds,
+                      "s_per_step": round(per, 3), "audio_s_per_wall_s": round(args.batch * args.seconds / per, 2),
+                      "steps_per_day": int(86400 / per),
+                      **({"peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)} if dev.type == "cuda" else {})}))
 
 
 def main():
@@ -166,9 +192,15 @@ def main():
                     help="seconds of warm-up in front of every check clip, not scored (validate's skip); default "
                          "3 for a causal model (a stream always has its past), 0 otherwise")
     ap.add_argument("--device", default="cpu", help="cpu, or cuda for the GPU (measured: 49x the server's CPUs)")
+    ap.add_argument("--precision", default="auto", choices=("auto", "fp32", "bf16"),
+                    help="bf16: mixed precision on the GPU's tensor cores (weights, STFTs and loss stay float32); "
+                         "auto: bf16 on CUDA (learns the same, 1.29x faster on the desktop, STEMS.md), fp32 on a CPU")
     ap.add_argument("--bench", action="store_true")
     ap.add_argument("--bench-steps", type=int, default=5)
+    ap.add_argument("--bench-guard", action="store_true", help="--bench: add a guard model's forward, as live2")
     args = ap.parse_args()
+    if args.precision == "auto":
+        args.precision = "bf16" if args.device.startswith("cuda") else "fp32"
     if args.bench:
         return bench(args)
     if not (args.root and args.out):
@@ -210,7 +242,7 @@ def main():
     ema.requires_grad_(False)
     params = sum(p.numel() for p in net.parameters())
     print(f"model {dataclasses.asdict(cfg)}: {params / 1e6:.2f} M parameters, {len(net.edges)} bands; "
-          f"step {step} of {args.steps}", flush=True)
+          f"step {step} of {args.steps}, {args.precision} on {args.device}", flush=True)
 
     weights = {}
     for item in filter(None, args.vocal_weights.split(",")):
@@ -403,24 +435,25 @@ def main():
         for g in opt.param_groups:
             g["lr"] = lr_at(step, args)
         m, s = normalised(mix, stems)
-        est = net(m)
-        loss, parts = stems_loss(est, s)
-        if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples (live2: more)
-            keep = batch[2].to(dev) > (0.5 if args.guard_real else 0.9)
-            if keep.any():
-                with torch.no_grad():
-                    g = guard(m[keep])
-                if args.guard_lanes == "all":
-                    g_loss, _ = stems_loss(est[keep], g)
-                else:
-                    g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g[:, s_i:s_i + 1])
-                loss = loss + args.guard_weight * g_loss
-                run_guard += float(g_loss.detach())
-                n_guard += 1
-        if args.hat_loss > 0:  # live2: the drums' top end stays in the drum lane
-            h_loss = hat_loss(est[:, d_i], s[:, d_i])
-            loss = loss + args.hat_loss * h_loss
-            run_hat += float(h_loss.detach())
+        with autocast(dev, args.precision):
+            est = net(m)
+            loss, parts = stems_loss(est, s)
+            if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples (live2: more)
+                keep = batch[2].to(dev) > (0.5 if args.guard_real else 0.9)
+                if keep.any():
+                    with torch.no_grad():
+                        g = guard(m[keep])
+                    if args.guard_lanes == "all":
+                        g_loss, _ = stems_loss(est[keep], g)
+                    else:
+                        g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g[:, s_i:s_i + 1])
+                    loss = loss + args.guard_weight * g_loss
+                    run_guard += float(g_loss.detach())
+                    n_guard += 1
+            if args.hat_loss > 0:  # live2: the drums' top end stays in the drum lane
+                h_loss = hat_loss(est[:, d_i], s[:, d_i])
+                loss = loss + args.hat_loss * h_loss
+                run_hat += float(h_loss.detach())
         opt.zero_grad(set_to_none=True)
         loss.backward()
         grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.clip)
