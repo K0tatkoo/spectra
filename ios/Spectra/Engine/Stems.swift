@@ -5,9 +5,9 @@ import SpectraStems
 
 /// The stems and the held-still scopes, as the engine drives them: the ported
 /// ScopeRunner, with its models from the app bundle. The StemgenRT model is
-/// put there by the build (tools/stem-model.sh), and so is SpectraGate
-/// (tools/spectragate-model.sh); the synth model and the licences are the
-/// Android app's own files.
+/// put there by the build (tools/stem-model.sh), and so are SpectraGate and
+/// SpectraGate live (tools/spectragate-model.sh); the synth model and the
+/// licences are the Android app's own files.
 enum StemModels {
     struct Missing: Error, CustomStringConvertible {
         let description: String
@@ -24,6 +24,15 @@ enum StemModels {
 
     static var hasGate: Bool { gateURL != nil }
 
+    /// SpectraGate live, Spectra's own live model for the mic and other apps, or nil in a build without it
+    /// (copied like SpectraGate: not in git).
+    static let liveGateURL = Bundle.main.url(forResource: LiveGate.asset, withExtension: "onnx")
+
+    static var hasLiveGate: Bool { liveGateURL != nil }
+
+    /// Whether the live input is separated by SpectraGate live: chosen in Settings, and in this build.
+    static func liveGate(_ s: Settings) -> Bool { s.liveStemEngine == .gate && hasLiveGate }
+
     static func makeRunner(rate: Int) -> HeldScopes {
         let modelURL: () throws -> URL = {
             guard let url = Bundle.main.url(forResource: "stemgen-rt-hop128", withExtension: "onnx") else {
@@ -38,7 +47,7 @@ enum StemModels {
                 return try OnnxMaskNet.open(env: env, modelFile: url)
             }
         }
-        return ScopeRunner(rate: rate, modelURL: modelURL, synthModel: synthModel)
+        return ScopeRunner(rate: rate, modelURL: modelURL, synthModel: synthModel, liveGateURL: liveGateURL)
     }
 }
 

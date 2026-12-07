@@ -91,15 +91,16 @@ private struct PageStack: View {
 }
 
 /// "Stems SpectraGateV11": the page's name and, behind it, the model separating what is heard — SpectraGate
-/// for a file (when chosen in Settings and in this build), the live StemgenRT otherwise.
+/// for a file (when chosen in Settings and in this build); live, SpectraGate live or StemgenRT, as Settings choose.
 private struct StemsTitle: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let gate = model.settings.source == .file && model.settings.stemEngine == .gate && StemModels.hasGate
+        let live = StemModels.liveGate(model.settings) ? LiveStemEngine.gate.label : LiveStemEngine.stemgen.label
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text("Stems").font(.headline)
-            Text(gate ? StemEngine.gate.label : "StemgenRT · live")
+            Text(gate ? StemEngine.gate.label : "\(live) · live")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tint)
         }
@@ -378,6 +379,9 @@ private struct StemHoldToggles: View {
         model.settings.source == .file && model.settings.stemEngine == .gate && StemModels.hasGate
     }
 
+    /// SpectraGate live separates the mic or other apps, synth included.
+    private var liveGate: Bool { !gate && StemModels.liveGate(model.settings) }
+
     var body: some View {
         @Bindable var model = model
         let palette = Palette.of(dark: scheme == .dark)
@@ -405,7 +409,9 @@ private struct StemHoldToggles: View {
                     .buttonStyle(.glass)
                     Text("Hold still").font(.caption).foregroundStyle(.secondary)
                     hold("Vocals", 2, $model.settings.holdVocals, palette)
-                    if gate || (model.settings.stemSynth && StemModels.hasSynth) { hold("Synth", 4, $model.settings.holdSynth, palette) }
+                    if gate || liveGate || (model.settings.stemSynth && StemModels.hasSynth) {
+                        hold("Synth", 4, $model.settings.holdSynth, palette)
+                    }
                     hold("Instruments", 3, $model.settings.holdOther, palette)
                     hold("Bass/808", 1, $model.settings.holdBass, palette)
                     hold("Drums", 0, $model.settings.holdDrums, palette)

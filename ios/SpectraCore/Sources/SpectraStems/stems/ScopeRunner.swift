@@ -6,9 +6,10 @@ import Synchronization
 ///
 /// Three consumers, each only while something on screen shows it:
 ///
-///  - **Stems** — resamples the capture to 44.1 kHz, feeds the `StemSeparator`,
-///    splits synths out of its stems with a `SynthSplitter` when the build has
-///    that model, and holds each lane still with its own `ScopeLock`.
+///  - **Stems** — resamples the capture to 44.1 kHz, feeds the live separator —
+///    Spectra's own SpectraGate live (`LiveGateSeparator`, five stems) or StemgenRT
+///    (`StemSeparator`, four, with a `SynthSplitter` taking synths out of them when
+///    the build has that model) — and holds each lane still with its own `ScopeLock`.
 ///  - **Hold still** — one `ScopeLock` on the mix, for the Waveform page.
 ///  - **2A03 triangle** — the same `TriangleTracker` the Windows build uses.
 ///
@@ -40,6 +41,8 @@ public final class ScopeRunner: @unchecked Sendable {
     /// Loads the synth splitter's model, or nil when this build has none. Called on the splitter's thread.
     private let synthModel: (@Sendable () throws -> SplitModel)?
     private let synthHooks: () -> any StemWorkerHooks
+    /// SpectraGate live's model, or nil in a build without it.
+    private let liveGateURL: URL?
 
     /// - Parameters:
     ///   - rate: the capture's sample rate.
@@ -49,18 +52,22 @@ public final class ScopeRunner: @unchecked Sendable {
     ///   - synthModel: opens the synth splitter's model, e.g.
     ///     `{ try OnnxMaskNet.open(env: OrtEnvironment.getEnvironment(), modelFile: url) }`,
     ///     or nil when the build has none.
+    ///   - liveGateURL: SpectraGate live's model (`LiveGate.asset`), or nil when the build has none: then the
+    ///     live input always uses StemgenRT.
     public init(
         rate: Int,
         modelURL: @escaping () throws -> URL,
         hooks: @escaping () -> any StemWorkerHooks = { .none },
         synthModel: (@Sendable () throws -> SplitModel)? = nil,
-        synthHooks: @escaping () -> any StemWorkerHooks = { .none }
+        synthHooks: @escaping () -> any StemWorkerHooks = { .none },
+        liveGateURL: URL? = nil
     ) {
         self.rate = rate
         self.modelURL = modelURL
         self.hooks = hooks
         self.synthModel = synthModel
         self.synthHooks = synthHooks
+        self.liveGateURL = liveGateURL
         resampler = Resampler(inRate: rate, outRate: StemSeparator.sampleRate)
         holdFilter = Biquad.butterworthQs(order: 4).map { Biquad.lowPass(sampleRate: rate, freq: ScopeRunner.holdCornerHz, q: $0) }
         nesFilter = PitchPreFilter(sampleRate: rate, cornerHz: PitchPreFilter.cornerFor(NesOptions().huntMaxHz))
@@ -73,8 +80,9 @@ public final class ScopeRunner: @unchecked Sendable {
 
     // ---- stems -------------------------------------------------------------
 
-    private var separator: StemSeparator?
+    private var separator: (any LiveSeparator)?
     private var separatorThreads = 0
+    private var separatorEngine: LiveStemEngine?
     private var loadError: String?
     private var stemsIdleMs: Float = 0
     private let resampler: Resampler
@@ -294,25 +302,38 @@ public final class ScopeRunner: @unchecked Sendable {
         stemsIdleMs = 0
 
         var sep = separator
-        // A different thread count is a different session. A failure, on the
-        // other hand, stays on screen: retrying a model that just failed to
+        // SpectraGate live when Settings choose it and the build has it; StemgenRT otherwise.
+        let engine: LiveStemEngine = s.liveStemEngine == .gate && liveGateURL != nil ? .gate : .stemgen
+        // A different model or thread count is a different session. A failure, on
+        // the other hand, stays on screen: retrying a model that just failed to
         // load would only fail again, every block.
-        if let running = sep, separatorThreads != s.stemThreads {
+        if separatorEngine != engine { loadError = nil }
+        if let running = sep, separatorThreads != s.stemThreads || separatorEngine != engine {
             stopSplitter()
             running.stop()
             separator = nil
             sep = nil
+            for l in stemLocks { l.reset() }
         }
         if sep == nil && loadError == nil {
-            do {
-                let started = StemSeparator(modelFile: try modelURL(), threads: s.stemThreads, hooks: hooks())
+            if engine == .gate, let url = liveGateURL {
+                // One thread whatever Settings say: its graph is hundreds of small steps, and handing each to a
+                // second thread cost more than it saved (20 ms a frame against 12 on the Mac).
+                let started = LiveGateSeparator(modelFile: url, threads: 1, hooks: hooks())
                 started.start()
                 sep = started
-            } catch {
-                loadError = "The stem model is missing from this build: \(messageOf(error))"
+            } else {
+                do {
+                    let started = StemSeparator(modelFile: try modelURL(), threads: s.stemThreads, hooks: hooks())
+                    started.start()
+                    sep = started
+                } catch {
+                    loadError = "The stem model is missing from this build: \(messageOf(error))"
+                }
             }
             separator = sep
             separatorThreads = s.stemThreads
+            separatorEngine = engine
             resampler.reset()
         }
         guard let sep, sep.isRunning else { return }
@@ -437,8 +458,8 @@ public final class ScopeRunner: @unchecked Sendable {
     /// Starts the synth splitter behind a running separator when the build has
     /// its model and Settings want it, and stops it when they no longer do. A
     /// model that failed to load stays failed, like the stem model's.
-    private func updateSplitter(_ sep: StemSeparator, _ s: Settings) {
-        guard let open = synthModel, s.stemSynth else {
+    private func updateSplitter(_ sep: any LiveSeparator, _ s: Settings) {
+        guard let open = synthModel, s.stemSynth, !sep.makesSynth else {
             stopSplitter()
             return
         }
@@ -468,14 +489,20 @@ public final class ScopeRunner: @unchecked Sendable {
         var outputs: SynthSplitter.Outputs? = nil
         if case .running? = splitStatus { outputs = split?.outputs }
         let splitClean = split?.cleanFrom ?? .max
-        return ScopeRunner.lanesFor(synth: splitting).map { stem in
+        // SpectraGate live separates synth itself: every lane is the model's own.
+        let own = sep.makesSynth
+        return ScopeRunner.lanesFor(synth: splitting || own).map { stem in
             // Where this lane reads from: the splitter's output once it has
             // one for this stem, else the stem model's own ring. The synth lane
             // has nothing to show until the splitter is running.
             let raw: HistoryRing?
             let low: HistoryRing?
             let clean: Int64
-            if let outputs, let fromSplit = outputs.raw[stem] {
+            if own {
+                raw = sep.stems[stem.ordinal]
+                low = sep.pitched[stem.ordinal]
+                clean = sep.cleanFrom
+            } else if let outputs, let fromSplit = outputs.raw[stem] {
                 raw = fromSplit
                 low = outputs.pitched[stem]
                 // A seam in the stems reaches the splitter's output up to one
@@ -534,13 +561,17 @@ public final class ScopeRunner: @unchecked Sendable {
             default: synth = SynthInfo(state: .loading, message: nil, load: 0, skips: 0)
             }
         }
+        let model = separator?.modelName, hop = separator?.hopMs ?? 2.9, late = separator?.latencyMs ?? 2.9
         switch separator?.status {
         case let .running(load, skips, msPerHop)?:
-            return StemsInfo(state: .running, message: nil, load: load, skips: skips, msPerHop: msPerHop, synth: synth)
+            return StemsInfo(state: .running, message: nil, load: load, skips: skips, msPerHop: msPerHop, synth: synth,
+                             model: model, hopMs: hop, latencyMs: late)
         case let .failed(message)?:
-            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0)
+            return StemsInfo(state: .failed, message: message, load: 0, skips: 0, msPerHop: 0, model: model, hopMs: hop,
+                             latencyMs: late)
         default:
-            return StemsInfo(state: .loading, message: nil, load: 0, skips: 0, msPerHop: 0)
+            return StemsInfo(state: .loading, message: nil, load: 0, skips: 0, msPerHop: 0, model: model, hopMs: hop,
+                             latencyMs: late)
         }
     }
 

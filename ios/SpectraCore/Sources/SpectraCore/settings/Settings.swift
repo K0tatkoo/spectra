@@ -32,13 +32,28 @@ public enum SourceKind: String, CaseIterable, Codable, Sendable {
 public enum StemEngine: String, CaseIterable, Codable, Sendable {
     /// Spectra's own model, trained on clean data; sees seconds on both sides, so files only.
     case gate = "GATE"
-    /// StemgenRT, live: 2.9 ms behind the sound.
+    /// The live model, as for the mic (`Settings.liveStemEngine`): following the sound as it plays.
     case live = "LIVE"
 
     public var label: String {
         switch self {
         case .gate: "SpectraGateV11"
-        case .live: "StemgenRT (live)"
+        case .live: "The live model"
+        }
+    }
+}
+
+/// The model that separates the mic and other apps, live, on the Stems page.
+public enum LiveStemEngine: String, CaseIterable, Codable, Sendable {
+    /// Spectra's own live model (live2a, trained on clean data): five stems, synth included, 46 ms behind the sound.
+    case gate = "GATE"
+    /// StemgenRT: four stems (the synth splitter adds the fifth), 2.9 ms behind the sound.
+    case stemgen = "STEMGEN"
+
+    public var label: String {
+        switch self {
+        case .gate: "SpectraGateLive2a"
+        case .stemgen: "StemgenRT"
         }
     }
 }
@@ -496,8 +511,10 @@ public struct Settings: Codable, Equatable, Sendable {
     /// CPU threads for the stem model. One is usually fastest: the work per call is tiny.
     public var stemThreads: Int = 1
     /// Which model separates a playing file: Spectra's own SpectraGate (ahead of the playhead) or the live
-    /// StemgenRT. Mic and other-apps input always use the live one. iOS only for now.
+    /// StemgenRT. iOS only for now.
     public var stemEngine: StemEngine = .gate
+    /// Which model separates the mic and other apps, live: Spectra's own SpectraGate live, or StemgenRT. iOS only.
+    public var liveStemEngine: LiveStemEngine = .gate
     /// Draw each Stems lane at its real loudness (against the loudest lane), with its level under the mix beside
     /// its name, rather than every lane scaled to full height. Off, a faint leftover looks as big as the kick.
     public var stemTrueLevel: Bool = true

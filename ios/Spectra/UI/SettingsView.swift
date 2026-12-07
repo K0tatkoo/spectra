@@ -160,6 +160,11 @@ struct SettingsView: View {
                     Picker("Model for files", selection: $model.settings.stemEngine) {
                         ForEach(StemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    if StemModels.hasLiveGate {
+                        Picker("Model for mic and other apps", selection: $model.settings.liveStemEngine) {
+                            ForEach(LiveStemEngine.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }
+                    }
                     Toggle("Lanes at their real loudness", isOn: $model.settings.stemTrueLevel)
                     Picker("Lane colours", selection: $model.settings.stemColors) {
                         ForEach(StemColors.allCases, id: \.self) { Text($0.label).tag($0) }
@@ -176,11 +181,12 @@ struct SettingsView: View {
                     Text("A file is separated by SpectraGateV11, Spectra's own model, into vocals, synth, instruments, "
                         + "bass/808 and drums: it listens to seconds on both sides of every moment, so it works ahead of the "
                         + "playhead, and a seek waits a moment for it. It starts the moment a song is picked, playing or "
-                        + "paused, on any page, and goes through the whole song once. The mic and other apps always use the "
-                        + "live model, which splits the music into vocals, instruments, bass/808 and drums with a neural network "
-                        + "running on this \(UIDevice.current.model) — nothing is uploaded — only while the Stems page is on screen. The synth lane "
-                        + "takes synth leads and pads out of the vocals and instruments stems; it is tuned for electronic music, "
-                        + "hardstyle above all.")
+                        + "paused, on any page, and goes through the whole song once. The mic and other apps are separated "
+                        + "live, only while the Stems page is on screen, on this \(UIDevice.current.model) — nothing is "
+                        + "uploaded. SpectraGateLive2a is Spectra's own live model: the same five lanes, from the last three "
+                        + "seconds of music, 46 ms behind the sound. StemgenRT is 2.9 ms behind but splits only vocals, "
+                        + "instruments, bass/808 and drums; with it, the synth lane takes synth leads and pads out of the "
+                        + "vocals and instruments stems, tuned for electronic music, hardstyle above all.")
                 }
 
                 Section {

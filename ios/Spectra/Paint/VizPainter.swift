@@ -666,7 +666,8 @@ final class VizPainter {
                 progress = file.done
             }
         } else {
-            status = info.state == .failed ? "Live separation failed" : "Separating live, 2.9 ms behind the sound"
+            status = info.state == .failed ? "Live separation failed"
+                : "Separating live, \(String(format: info.latencyMs < 10 ? "%.1f" : "%.0f", info.latencyMs)) ms behind the sound"
             color = info.state == .failed ? palette.bad : palette.textDim
         }
         // A slow breath, 1.6 s, between 35 % and full: alive, but calm enough to read.
@@ -709,8 +710,8 @@ final class VizPainter {
         let left: String
         if synth?.state == .failed { left = synth?.message ?? "synth splitting failed" }
         else if slow { left = "slower than the music — skipping" }
-        else if synth != nil { left = "on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per 2.9 ms" }
-        else { left = "separated on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per 2.9 ms" }
+        else if synth != nil { left = "on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per \(String(format: "%.1f", info.hopMs)) ms" }
+        else { left = "separated on this iPhone · \(String(format: "%.1f", info.msPerHop)) ms per \(String(format: "%.1f", info.hopMs)) ms" }
         let right: String
         if synth?.state == .running, let synth { right = "load \(load) · synth \(String(format: "%.2f", synth.load))" }
         else if slow { right = "load \(load)" }

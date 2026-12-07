@@ -16,9 +16,13 @@ public struct StemsInfo: Sendable {
     public let synth: SynthInfo?
     /// A file separated ahead of the playhead (SpectraGate), when that is what the lanes show.
     public let file: FileStemsInfo?
+    /// The live model's name, the audio it takes per call, and how far behind the sound its lanes are (ms).
+    public let model: String?
+    public let hopMs: Float
+    public let latencyMs: Float
 
     public init(state: StemsState, message: String?, load: Float, skips: Int, msPerHop: Float, synth: SynthInfo? = nil,
-                file: FileStemsInfo? = nil) {
+                file: FileStemsInfo? = nil, model: String? = nil, hopMs: Float = 2.9, latencyMs: Float = 2.9) {
         self.state = state
         self.message = message
         self.load = load
@@ -26,6 +30,9 @@ public struct StemsInfo: Sendable {
         self.msPerHop = msPerHop
         self.synth = synth
         self.file = file
+        self.model = model
+        self.hopMs = hopMs
+        self.latencyMs = latencyMs
     }
 }
 
