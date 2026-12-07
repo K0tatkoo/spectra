@@ -25,8 +25,9 @@ enum StemModels {
     static var hasGate: Bool { gateURL != nil }
 
     /// SpectraGate live, Spectra's own live model for the mic and other apps, or nil in a build without it
-    /// (copied like SpectraGate: not in git).
-    static let liveGateURL = Bundle.main.url(forResource: LiveGate.asset, withExtension: "onnx")
+    /// (copied like SpectraGate: not in git): the Core ML model, run on the CPU in half the time, else the ONNX one.
+    static let liveGateURL = Bundle.main.url(forResource: LiveGate.asset, withExtension: "mlmodelc")
+        ?? Bundle.main.url(forResource: LiveGate.asset, withExtension: "onnx")
 
     static var hasLiveGate: Bool { liveGateURL != nil }
 

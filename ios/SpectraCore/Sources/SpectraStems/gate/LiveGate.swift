@@ -1,3 +1,4 @@
+import CoreML
 import Foundation
 import OnnxRuntimeBindings
 import SpectraCore
@@ -10,18 +11,30 @@ import SpectraCore
 /// sample is final 2048 samples (46 ms) after the input that made it. It separates five stems itself, synth
 /// included, so no synth splitter runs behind it.
 ///
-/// The ONNX file is one streaming step (train/tools/export_spectragate_live.py wrote it, the contract below and
-/// the fixture the tests hold this to): the new frame's features in, its masks out, and each block's attention
-/// keys and values of the 255 frames before it in, the new frame's out. Those 255 slots live here, as the input
-/// tensors themselves: each new frame's key and value overwrite the oldest slot in place, so nothing is copied
-/// from one frame to the next. The keys are kept already rotated, each by its own frame's absolute position
-/// (rotary attention only ever sees the difference of two positions), so the slots' order does not matter.
+/// The model is one streaming step: the new frame's features in, its masks out, and each block's attention keys
+/// and values of the 255 frames before it kept between steps. It comes two ways, and `LiveGateStream` runs either:
+///
+/// - `SpectraGateLive2a.mlmodelc`, Core ML (train/tools/export_spectragate_coreml.py), what the app runs: the 255
+///   slots are the model's own state, and the step writes the new frame's key and value into the slot it is given.
+///   On the CPU in fp16 it takes half the time of the ONNX step on an iPhone 17 Pro Max (4.3 against 8.1 ms a
+///   frame; its GPU is no faster than the ONNX step: a dispatch per small operation), and matches the trained model
+///   to fp16's rounding (63 dB under the mix).
+/// - `SpectraGateLive2a.onnx`, ONNX Runtime (train/tools/export_spectragate_live.py, which also wrote the contract
+///   below and the fixture the tests hold both to): the 255 slots live here, as the input tensors themselves,
+///   each new frame's key and value written over the oldest slot in place.
+///
+/// Either way the keys are kept already rotated, each by its own frame's absolute position (rotary attention only
+/// ever sees the difference of two positions), so the slots' order does not matter.
 public enum LiveGate {
     /// The name the app shows: the model, then the training run it is (live2a, 2026-12-07).
     public static let name = "SpectraGateLive2a"
-    /// The model file in the app bundle, `SpectraGateLive2a.onnx` (ios/tools/spectragate-model.sh puts it there).
+    /// The model in the app bundle: `SpectraGateLive2a.mlmodelc`, else `SpectraGateLive2a.onnx`
+    /// (ios/tools/spectragate-model.sh puts them there).
     public static let asset = "SpectraGateLive2a"
+    /// The ONNX file's SHA-256.
     public static let sha256 = "fea7166da74bd05aff614ade7c55d10292f5b1b4d659fdde9d162beaa826a8c1"
+    /// The Core ML package's digest, as spectragate-model.sh computes it (export_spectragate_coreml.py too).
+    public static let coreMLDigest = "064a79f4ef171ce87d2f731c66b7ec32db053129ed0dc27d982c6dd6901de8d0"
 
     public static let sampleRate = 44_100
     public static let nFft = 2048
@@ -51,6 +64,7 @@ public enum LiveGate {
     static let levelWindow = 4 * sampleRate
 
     static let featureShape: [Int64] = [1, 1, Int64(bins), Int64(channels), 2]
+    /// The ONNX step's; Core ML's is the same without the ones (Core ML stops at rank 5): the same memory.
     static let maskShape: [Int64] = [1, Int64(stems.count), Int64(channels), Int64(bins), 1, 2]
     /// The kept keys, transposed (a slot is a column), and the values (a slot is a row).
     static let keyShape: [Int64] = [Int64(bands), Int64(heads), Int64(headDim), Int64(slots)]
@@ -58,8 +72,158 @@ public enum LiveGate {
     static let newShape: [Int64] = [Int64(bands), Int64(heads), 1, Int64(headDim)]
 }
 
-/// One ONNX Runtime session of SpectraGate live, its attention memory, and a whole stream around it: samples
-/// in, every stem's mono samples out, 46 ms later. What `separate_streaming` in train/ownstems/model.py does,
+/// One frame of SpectraGate live's network: the frame's inputs written at `features`, `cosIn`, `sinIn` and
+/// `maskIn`, `run` with the slot the frame's key and value are kept in, its masks read at `masks`, laid out
+/// (stem, channel, bin, re/im). Where the attention memory lives is the backend's business.
+protocol LiveGateNet: AnyObject {
+    var features: UnsafeMutablePointer<Float> { get }
+    var cosIn: UnsafeMutablePointer<Float> { get }
+    var sinIn: UnsafeMutablePointer<Float> { get }
+    var maskIn: UnsafeMutablePointer<Float> { get }
+    var masks: UnsafeMutablePointer<Float> { get }
+    func run(slot: Int) throws
+}
+
+/// The ONNX step on ONNX Runtime: the 255 slots are its input tensors, and the new frame's key and value, which
+/// come out as outputs, are written into slot `slot` here.
+final class OrtLiveNet: LiveGateNet {
+    private let session: ORTSession
+    private let runOptions: ORTRunOptions
+    private let feeds: NSDictionary
+    private let pins: NSDictionary
+    let features: UnsafeMutablePointer<Float>
+    let cosIn: UnsafeMutablePointer<Float>
+    let sinIn: UnsafeMutablePointer<Float>
+    let maskIn: UnsafeMutablePointer<Float>
+    let masks: UnsafeMutablePointer<Float>
+    private let kCache: [UnsafeMutablePointer<Float>]
+    private let vCache: [UnsafeMutablePointer<Float>]
+    private let kNew: [UnsafeMutablePointer<Float>]
+    private let vNew: [UnsafeMutablePointer<Float>]
+    /// Keeps the tensors' memory alive: the pointers above point into it.
+    private let tensors: [FloatTensor]
+
+    /// `threads`: ONNX Runtime's intra-op threads, 1 to 4 (1 is fastest: hundreds of tiny operations).
+    init(env: ORTEnv, modelFile: URL, threads: Int) throws {
+        session = try ORTSession(env: env, modelPath: modelFile.path, sessionOptions: sessionOptions(threads: threads))
+        runOptions = try ORTRunOptions()
+        let b = LiveGate.blocks
+        var tensors = [try FloatTensor(shape: LiveGate.featureShape),
+                       try FloatTensor(shape: [1, Int64(LiveGate.dim)]),
+                       try FloatTensor(shape: [1, Int64(LiveGate.dim)]),
+                       try FloatTensor(shape: [1, Int64(LiveGate.slots + 1)])]
+        for _ in 0..<b { tensors.append(try FloatTensor(shape: LiveGate.keyShape)) }
+        for _ in 0..<b { tensors.append(try FloatTensor(shape: LiveGate.valueShape)) }
+        tensors.append(try FloatTensor(shape: LiveGate.maskShape))
+        for _ in 0..<(2 * b) { tensors.append(try FloatTensor(shape: LiveGate.newShape)) }
+        let feeds = NSMutableDictionary()
+        feeds["features"] = tensors[0].value
+        feeds["cos"] = tensors[1].value
+        feeds["sin"] = tensors[2].value
+        feeds["mask"] = tensors[3].value
+        for i in 0..<b {
+            feeds["k\(i)"] = tensors[4 + i].value
+            feeds["v\(i)"] = tensors[4 + b + i].value
+        }
+        let pins = NSMutableDictionary()
+        pins["masks"] = tensors[4 + 2 * b].value
+        for i in 0..<b {
+            pins["nk\(i)"] = tensors[5 + 2 * b + i].value
+            pins["nv\(i)"] = tensors[5 + 3 * b + i].value
+        }
+        self.feeds = feeds.copy() as! NSDictionary
+        self.pins = pins.copy() as! NSDictionary
+        self.tensors = tensors
+        features = tensors[0].data
+        cosIn = tensors[1].data
+        sinIn = tensors[2].data
+        maskIn = tensors[3].data
+        kCache = (0..<b).map { tensors[4 + $0].data }
+        vCache = (0..<b).map { tensors[4 + b + $0].data }
+        masks = tensors[4 + 2 * b].data
+        kNew = (0..<b).map { tensors[5 + 2 * b + $0].data }
+        vNew = (0..<b).map { tensors[5 + 3 * b + $0].data }
+    }
+
+    func run(slot: Int) throws {
+        try runPinned(session, feeds, pins, runOptions)
+        // The new frame's keys and values into the slot: a key is a column of its band and head's (16, 255)
+        // block, a value a row of the (255, 16) one.
+        let d = LiveGate.headDim, rows = LiveGate.bands * LiveGate.heads, slots = LiveGate.slots
+        for b in 0..<LiveGate.blocks {
+            let kc = kCache[b], vc = vCache[b], kn = kNew[b], vn = vNew[b]
+            for r in 0..<rows {
+                let src = r * d
+                for j in 0..<d { kc[(src + j) * slots + slot] = kn[src + j] }
+                (vc + (r * slots + slot) * d).update(from: vn + src, count: d)
+            }
+        }
+    }
+}
+
+/// The Core ML step on the CPU, in fp16: the 255 slots are the model's state (MLState), and the step itself
+/// writes the new frame's key and value into slot `slot`. Every input and the masks output are this object's own
+/// memory, handed to Core ML once, so a frame allocates nothing.
+final class CoreMLLiveNet: LiveGateNet {
+    private let model: MLModel
+    private let state: MLState
+    private let input: MLFeatureProvider
+    private let options = MLPredictionOptions()
+    let features: UnsafeMutablePointer<Float>
+    let cosIn: UnsafeMutablePointer<Float>
+    let sinIn: UnsafeMutablePointer<Float>
+    let maskIn: UnsafeMutablePointer<Float>
+    let masks: UnsafeMutablePointer<Float>
+    private let slotIn: UnsafeMutablePointer<Int32>
+
+    /// `modelFile`: the compiled model, `SpectraGateLive2a.mlmodelc`.
+    init(modelFile: URL) throws {
+        let config = MLModelConfiguration()
+        // The CPU: Core ML's GPU pays a dispatch for each of the step's small operations, and the Neural Engine
+        // cannot hold the state's in-place write.
+        config.computeUnits = .cpuOnly
+        model = try MLModel(contentsOf: modelFile, configuration: config)
+        state = model.makeState()
+        func array<T>(_ shape: [Int], _ type: MLMultiArrayDataType, _: T.Type) throws -> (MLMultiArray, UnsafeMutablePointer<T>) {
+            let count = shape.reduce(1, *)
+            let p = UnsafeMutablePointer<T>.allocate(capacity: count)
+            UnsafeMutableRawPointer(p).initializeMemory(as: UInt8.self, repeating: 0, count: count * MemoryLayout<T>.stride)
+            var strides = [Int](repeating: 1, count: shape.count)
+            for i in stride(from: shape.count - 2, through: 0, by: -1) { strides[i] = strides[i + 1] * shape[i + 1] }
+            let a = try MLMultiArray(dataPointer: p, shape: shape.map { NSNumber(value: $0) }, dataType: type,
+                                     strides: strides.map { NSNumber(value: $0) }) { $0.deallocate() }
+            return (a, p)
+        }
+        let (f, fp) = try array([1, 1, LiveGate.bins, LiveGate.channels, 2], .float32, Float.self)
+        let (c, cp) = try array([1, LiveGate.dim], .float32, Float.self)
+        let (s, sp) = try array([1, LiveGate.dim], .float32, Float.self)
+        let (m, mp) = try array([1, LiveGate.slots + 1], .float32, Float.self)
+        let (k, kp) = try array([1], .int32, Int32.self)
+        let (o, op) = try array([LiveGate.stems.count, LiveGate.channels, LiveGate.bins, 2], .float32, Float.self)
+        features = fp
+        cosIn = cp
+        sinIn = sp
+        maskIn = mp
+        slotIn = kp
+        masks = op
+        input = try MLDictionaryFeatureProvider(dictionary: [
+            "features": MLFeatureValue(multiArray: f), "cos": MLFeatureValue(multiArray: c),
+            "sin": MLFeatureValue(multiArray: s), "mask": MLFeatureValue(multiArray: m),
+            "slot": MLFeatureValue(multiArray: k)])
+        options.outputBackings = ["masks": o]
+    }
+
+    func run(slot: Int) throws {
+        slotIn[0] = Int32(slot)
+        // A plain worker thread has no autorelease pool of its own: whatever Core ML autoreleases goes here.
+        try autoreleasepool {
+            _ = try model.prediction(from: input, using: state, options: options)
+        }
+    }
+}
+
+/// One session of SpectraGate live (Core ML or ONNX Runtime, `LiveGateNet`), its attention memory, and a whole
+/// stream around it: samples in, every stem's mono samples out, 46 ms later. What `separate_streaming` in train/ownstems/model.py does,
 /// frame by frame:
 ///
 ///  1. frame t is centred on stream sample t·512 and takes the samples [t·512 − 1024, t·512 + 1024) — zeros
@@ -73,21 +237,14 @@ public enum LiveGate {
 ///
 /// Not thread safe: one worker owns it.
 public final class LiveGateStream {
-    private let session: ORTSession
-    private let runOptions: ORTRunOptions
-    private let feeds: NSDictionary
-    private let pins: NSDictionary
+    private let net: any LiveGateNet
     private let features: UnsafeMutablePointer<Float>
     private let cosIn: UnsafeMutablePointer<Float>
     private let sinIn: UnsafeMutablePointer<Float>
     private let maskIn: UnsafeMutablePointer<Float>
     private let masks: UnsafeMutablePointer<Float>
-    private let kCache: [UnsafeMutablePointer<Float>]
-    private let vCache: [UnsafeMutablePointer<Float>]
-    private let kNew: [UnsafeMutablePointer<Float>]
-    private let vNew: [UnsafeMutablePointer<Float>]
-    /// Keeps the tensors' memory alive: the pointers above point into it.
-    private let tensors: [FloatTensor]
+    /// Which backend runs the network: "Core ML" or "ONNX Runtime".
+    public let backend: String
 
     private let fft = Fft(size: LiveGate.nFft)
     private let window: [Float]
@@ -143,22 +300,14 @@ public final class LiveGateStream {
         estIm.deallocate()
     }
 
-    private init(session: ORTSession, runOptions: ORTRunOptions, tensors: [FloatTensor], feeds: NSDictionary, pins: NSDictionary) {
-        self.session = session
-        self.runOptions = runOptions
-        self.tensors = tensors
-        self.feeds = feeds
-        self.pins = pins
-        let b = LiveGate.blocks
-        features = tensors[0].data
-        cosIn = tensors[1].data
-        sinIn = tensors[2].data
-        maskIn = tensors[3].data
-        kCache = (0..<b).map { tensors[4 + $0].data }
-        vCache = (0..<b).map { tensors[4 + b + $0].data }
-        masks = tensors[4 + 2 * b].data
-        kNew = (0..<b).map { tensors[5 + 2 * b + $0].data }
-        vNew = (0..<b).map { tensors[5 + 3 * b + $0].data }
+    private init(net: any LiveGateNet, backend: String) {
+        self.net = net
+        self.backend = backend
+        features = net.features
+        cosIn = net.cosIn
+        sinIn = net.sinIn
+        maskIn = net.maskIn
+        masks = net.masks
         let n = LiveGate.nFft
         // torch.hann_window(n): periodic.
         window = (0..<n).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n))) }
@@ -173,35 +322,13 @@ public final class LiveGateStream {
         maskIn[LiveGate.slots] = 0
     }
 
-    /// Loads the model. `threads`: ONNX Runtime's intra-op threads, 1 to 4.
+    /// Loads the model: a compiled Core ML model (`.mlmodelc`) runs on Core ML, anything else (`.onnx`) on ONNX
+    /// Runtime with `threads` intra-op threads, 1 to 4.
     public static func open(env: ORTEnv, modelFile: URL, threads: Int) throws -> LiveGateStream {
-        let session = try ORTSession(env: env, modelPath: modelFile.path, sessionOptions: sessionOptions(threads: threads))
-        let b = LiveGate.blocks
-        var tensors = [try FloatTensor(shape: LiveGate.featureShape),
-                       try FloatTensor(shape: [1, Int64(LiveGate.dim)]),
-                       try FloatTensor(shape: [1, Int64(LiveGate.dim)]),
-                       try FloatTensor(shape: [1, Int64(LiveGate.slots + 1)])]
-        for _ in 0..<b { tensors.append(try FloatTensor(shape: LiveGate.keyShape)) }
-        for _ in 0..<b { tensors.append(try FloatTensor(shape: LiveGate.valueShape)) }
-        tensors.append(try FloatTensor(shape: LiveGate.maskShape))
-        for _ in 0..<(2 * b) { tensors.append(try FloatTensor(shape: LiveGate.newShape)) }
-        let feeds = NSMutableDictionary()
-        feeds["features"] = tensors[0].value
-        feeds["cos"] = tensors[1].value
-        feeds["sin"] = tensors[2].value
-        feeds["mask"] = tensors[3].value
-        for i in 0..<b {
-            feeds["k\(i)"] = tensors[4 + i].value
-            feeds["v\(i)"] = tensors[4 + b + i].value
+        if modelFile.pathExtension == "mlmodelc" {
+            return LiveGateStream(net: try CoreMLLiveNet(modelFile: modelFile), backend: "Core ML")
         }
-        let pins = NSMutableDictionary()
-        pins["masks"] = tensors[4 + 2 * b].value
-        for i in 0..<b {
-            pins["nk\(i)"] = tensors[5 + 2 * b + i].value
-            pins["nv\(i)"] = tensors[5 + 3 * b + i].value
-        }
-        return LiveGateStream(session: session, runOptions: try ORTRunOptions(), tensors: tensors,
-                              feeds: feeds.copy() as! NSDictionary, pins: pins.copy() as! NSDictionary)
+        return LiveGateStream(net: try OrtLiveNet(env: env, modelFile: modelFile, threads: threads), backend: "ONNX Runtime")
     }
 
     /// Takes `count` more stereo samples of the stream. For every frame they complete, `emit` receives the
@@ -304,21 +431,10 @@ public final class LiveGateStream {
             }
         }
 
+        // The network, which keeps the new frame's key and value in the oldest slot; the mask then lets it through.
         let t0 = nanoTime()
-        try runPinned(session, feeds, pins, runOptions)
+        try net.run(slot: slot)
         networkNanos += nanoTime() - t0
-
-        // The new frame's keys and values into the oldest slot, which the mask then lets through: a key is a
-        // column of its band and head's (16, 255) block, a value a row of the (255, 16) one.
-        let d = LiveGate.headDim, rows = LiveGate.bands * LiveGate.heads, slots = LiveGate.slots
-        for b in 0..<LiveGate.blocks {
-            let kc = kCache[b], vc = vCache[b], kn = kNew[b], vn = vNew[b]
-            for r in 0..<rows {
-                let src = r * d
-                for j in 0..<d { kc[(src + j) * slots + slot] = kn[src + j] }
-                (vc + (r * slots + slot) * d).update(from: vn + src, count: d)
-            }
-        }
         maskIn[slot] = 0
         slot = (slot + 1) % LiveGate.slots
         filled = min(filled + 1, LiveGate.slots)

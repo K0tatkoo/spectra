@@ -19,8 +19,8 @@ public final class LiveGateSeparator: LiveSeparator, @unchecked Sendable {
     private let hooks: any StemWorkerHooks
 
     /// - Parameters:
-    ///   - modelFile: the model, `SpectraGateLive2a.onnx` (`LiveGate.asset`).
-    ///   - threads: ONNX Runtime's intra-op threads, 1 to 4.
+    ///   - modelFile: the model (`LiveGate.asset`): `SpectraGateLive2a.mlmodelc`, run on Core ML, or `.onnx`.
+    ///   - threads: ONNX Runtime's intra-op threads, 1 to 4 (unused by Core ML).
     ///   - maxBacklog: how late (in 44.1 kHz frames) the output may fall before the worker skips to the present.
     public init(modelFile: URL, threads: Int = 1, hooks: any StemWorkerHooks = .none,
                 maxBacklog: Int = LiveGateSeparator.maxBacklogFrames) {
