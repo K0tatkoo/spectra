@@ -78,6 +78,20 @@ def band_edges(n_fft: int, bands: int, rate: int = RATE, min_width: int = 3) -> 
     return list(zip(edges[:-1], edges[1:]))
 
 
+class RMSNorm(nn.RMSNorm):
+    """nn.RMSNorm whose weight follows the input's dtype. Under bf16 autocast a layer's input comes in bf16, and a
+    float32 weight sends F.rms_norm down its composite path: float32 copies, a power, a mean and two products, each a
+    pass over the activations, forward and backward. A bf16 copy of the weight keeps it on the fused kernel, most of
+    what made a bf16 training step 1.5x faster (train/STEMS.md, "Fewer small kernels"). In float32 it is
+    nn.RMSNorm exactly: the same weights, state dict and exports."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = self.weight
+        if w is not None and w.dtype != x.dtype:
+            w = w.to(x.dtype)
+        return F.rms_norm(x, self.normalized_shape, w, self.eps)
+
+
 class Rotary(nn.Module):
     def __init__(self, dim: int, base: float = 10000.0):
         super().__init__()
@@ -102,11 +116,11 @@ class Attention(nn.Module):
     def __init__(self, dim: int, heads: int, ffn: int):
         super().__init__()
         self.heads = heads
-        self.norm1 = nn.RMSNorm(dim)
+        self.norm1 = RMSNorm(dim)
         self.qkv = nn.Linear(dim, 3 * dim, bias=False)
         self.proj = nn.Linear(dim, dim, bias=False)
         self.rot = Rotary(dim // heads)
-        self.norm2 = nn.RMSNorm(dim)
+        self.norm2 = RMSNorm(dim)
         self.ff = nn.Sequential(nn.Linear(dim, ffn * dim), nn.GELU(), nn.Linear(ffn * dim, dim))
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:  # (N, L, D)
@@ -195,10 +209,10 @@ class StemsNet(nn.Module):
         self.edges = band_edges(cfg.n_fft, cfg.bands)
         per_bin = cfg.channels * 2  # real and imaginary of each channel
         self.enc = nn.ModuleList(
-            nn.Sequential(nn.RMSNorm((b - a) * per_bin), nn.Linear((b - a) * per_bin, cfg.dim)) for a, b in self.edges)
+            nn.Sequential(RMSNorm((b - a) * per_bin), nn.Linear((b - a) * per_bin, cfg.dim)) for a, b in self.edges)
         self.blocks = nn.ModuleList(Block(cfg, cfg.ahead if i == 0 else 0) for i in range(cfg.blocks))
         self.dec = nn.ModuleList(
-            nn.Sequential(nn.RMSNorm(cfg.dim), nn.Linear(cfg.dim, cfg.head_hidden), nn.Tanh(),
+            nn.Sequential(RMSNorm(cfg.dim), nn.Linear(cfg.dim, cfg.head_hidden), nn.Tanh(),
                           nn.Linear(cfg.head_hidden, 2 * (b - a) * per_bin * cfg.stems), nn.GLU(-1))
             for a, b in self.edges)
         self.register_buffer("window", torch.hann_window(cfg.n_fft), persistent=False)

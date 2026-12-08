@@ -2292,9 +2292,10 @@ casts do nothing, so fp32 runs are bit for bit as before.
   0.840 against 0.653 s (1.29×). Batch 8 still does not fit: 15.5 GB at
   peak spills into shared memory, 3.2 s a step.
 - *It learns the same:* two 800-step fine-tunes of live2a, the same data and
-  seed: held-out mean SDR 9.587 / 9.586 dB at step 400, 9.561 / 9.559 at
-  800; training loss over the last 150 steps 0.68714 / 0.68716; every 50-step
-  loss within 0.1 %.
+  seed: held-out mean SDR 9.094 / 9.094 dB at step 400, 9.076 / 9.076 at
+  800 (every stem within 0.01 dB); training loss over the last 200 steps
+  0.68714 / 0.68716; every 50-step loss within 0.1 %. (Corrected 2026-12-08:
+  the SDR figures first written here matched nothing in the runs' logs.)
 - *Not a power limit:* this model draws ~114 W of the card's 165. Raising the
   limit to 195 W (`nvidia-smi -pl 195`, the card's maximum; it resets on a
   reboot) changed nothing. The core sits at 2835 MHz with "Reliability"
@@ -2304,9 +2305,47 @@ casts do nothing, so fp32 runs are bit for bit as before.
 - *GeForce's half-rate tensor maths:* bf16 with float32 sums, which this
   uses, runs at half the rate of float16 sums on GeForce cards (44 against 88
   TFLOPS here). The unlock modules people publish (a kernel module before
-  NVIDIA's driver, or a pre-boot UEFI driver on Windows) are confirmed on the
-  4090, not the 4060 Ti, and are left alone. The step is mostly small
-  operations, not matrix maths, so they would not double it anyway.
+  NVIDIA's driver, or a pre-boot UEFI app on Windows) report the 4060 Ti 16 GB
+  too since (one Windows author: two cards, a large matrix product 46.6 ->
+  77.5 TFLOPS, their own figures), and are left alone. Measured with
+  torch.profiler, matrix maths (matrix products and attention) is 0.11 s of
+  the step: 18 % of the step below, 27 % after it. At their 1.66x the step
+  would go 0.42 -> ~0.37 s.
+
+**Fewer small kernels (2026-12-08, the owner: "Yes, try it").** The bf16 step
+was 8,177 GPU kernels, 0.48 s of 0.64 s in operations other than matrix
+maths. Three changes, none in what the network computes:
+- *RMSNorm under autocast* (`ownstems.model.RMSNorm`): a bf16 input with a
+  float32 weight made `F.rms_norm` warn "Mismatch dtype between input and
+  weight" and fall back to its composite: float32 copies, a power, a mean and
+  two products, each a pass over the activations, forward and backward, in
+  every block and every mask head. The weight now follows the input's dtype,
+  so the fused kernel runs. The network's forward and backward with the loss
+  went 443 -> 318 ms, the guard's forward 115 -> 84 ms. In float32 nothing
+  changes: same output bit for bit, same state dict, same exports.
+- *One set of STFT magnitudes per estimate* (`training.est_mags`): the
+  truth's loss, the guard's and the hat loss each took the estimate's
+  three-resolution STFTs again, and backpropagated through each.
+- *One wait for the GPU a step* (the finite check), not about eight: the loss
+  parts and running sums stay on the GPU until a report, the guard's examples
+  are picked on the CPU, the hat band is a slice (a boolean mask on the GPU
+  waits for it), and the EMA is two `_foreach` calls, not ~1,100 tiny kernels.
+
+Results on the RTX 4060 Ti, the live2 recipe (base, causal, guard, batch
+4 x 4 s):
+- `--bench`: 0.630 -> 0.420 s a step (1.50x), peak 7.88 -> 5.72 GB. With
+  bf16, 0.822 -> 0.420 s since fp32 (1.96x). A live2-length run (30k steps)
+  drops from about 5.4 h to about 3.6 h.
+- The bf16 check's 800-step fine-tune again: 0.65 -> 0.43 s a real step; the
+  held-out scores the same to 0.01 dB at 0, 400 and 800 (mean 9.076, 9.094,
+  9.076; pick 10.133); the loss over the last 200 steps 0.68716 -> 0.68732,
+  every 50-step loss within 0.03 %.
+- Checked against the code before (losses equal; the same model output in
+  float32): on the GPU the float32 gradient of the hat loss's narrow band is
+  off the float64 answer by ~1e-3 rms in both versions, the new one half as
+  much (6.8e-4 against 1.3e-3).
+- Batch 8 now fits (11.2 GB) but is no faster per second of audio: 0.859 s a
+  step, 37.3 s of audio a second against 38.1 at batch 4.
 
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not

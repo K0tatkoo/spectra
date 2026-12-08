@@ -41,8 +41,8 @@ from ownstems.mixer import MixConfig  # noqa: E402
 from ownstems import STEMS  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet, net_from_checkpoint  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
-from ownstems.training import (MixStream, fixed_set, hat_loss, leak_scores, leak_set, stems_loss,  # noqa: E402
-                               synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
+from ownstems.training import (MixStream, est_mags, fixed_set, hat_loss, leak_scores, leak_set,  # noqa: E402
+                               stems_loss, synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
 
 RATE = 44100
 
@@ -99,11 +99,12 @@ def bench(args):
         m, s = normalised(mix, mix_stems)
         with autocast(dev, args.precision):
             est = net(m)
-            loss, _ = stems_loss(est, s)
+            mags = est_mags(est)
+            loss, _ = stems_loss(est, s, mags)
             if guard is not None:
                 with torch.no_grad():
                     gt = guard(m)
-                loss = loss + 0.5 * stems_loss(est, gt)[0]
+                loss = loss + 0.5 * stems_loss(est, gt, mags)[0]
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -416,6 +417,7 @@ def main():
     run_loss = run_l1 = run_spec = run_guard = run_hat = 0.0
     seen = n_guard = 0
     d_i = STEMS.index("drums")
+    ema_p, net_p = list(ema.parameters()), [p.detach() for p in net.parameters()]  # the EMA's in-place sums
     t_data = t_step = 0.0
     t_report = time.time()
     skipped = saved_bad = 0
@@ -435,29 +437,35 @@ def main():
         for g in opt.param_groups:
             g["lr"] = lr_at(step, args)
         m, s = normalised(mix, stems)
+        # The step waits for the GPU once (the finite check): the running sums stay on it, the guard's examples
+        # are picked on the CPU, and the estimate's STFT magnitudes are shared by its losses (train/STEMS.md,
+        # "Fewer small kernels").
         with autocast(dev, args.precision):
             est = net(m)
-            loss, parts = stems_loss(est, s)
+            mags = est_mags(est)
+            loss, parts = stems_loss(est, s, mags)
             if guard is not None:  # v11: hold the synth lane to the base model's on ordinary examples (live2: more)
-                keep = batch[2].to(dev) > (0.5 if args.guard_real else 0.9)
-                if keep.any():
+                keep = (batch[2] > (0.5 if args.guard_real else 0.9)).nonzero().flatten()
+                if len(keep):
+                    keep = keep.to(dev, non_blocking=True)
                     with torch.no_grad():
                         g = guard(m[keep])
                     if args.guard_lanes == "all":
-                        g_loss, _ = stems_loss(est[keep], g)
+                        g_loss, _ = stems_loss(est[keep], g, [x[keep] for x in mags])
                     else:
-                        g_loss, _ = stems_loss(est[keep][:, s_i:s_i + 1], g[:, s_i:s_i + 1])
+                        lane = slice(s_i, s_i + 1)
+                        g_loss, _ = stems_loss(est[keep][:, lane], g[:, lane], [x[keep][:, lane] for x in mags])
                     loss = loss + args.guard_weight * g_loss
-                    run_guard += float(g_loss.detach())
+                    run_guard += g_loss.detach()
                     n_guard += 1
             if args.hat_loss > 0:  # live2: the drums' top end stays in the drum lane
-                h_loss = hat_loss(est[:, d_i], s[:, d_i])
+                h_loss = hat_loss(est[:, d_i], s[:, d_i], mags[0][:, d_i])
                 loss = loss + args.hat_loss * h_loss
-                run_hat += float(h_loss.detach())
+                run_hat += h_loss.detach()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         grad = torch.nn.utils.clip_grad_norm_(net.parameters(), args.clip)
-        if torch.isfinite(grad) and torch.isfinite(loss):
+        if bool(torch.isfinite(grad) & torch.isfinite(loss)):
             opt.step()
         else:  # skip it, and keep the batch with the weights that choked on it, to find out why
             skipped += 1
@@ -466,23 +474,23 @@ def main():
                              "grad": float(grad), "net": net.state_dict(), "config": dataclasses.asdict(cfg)},
                             out / f"nonfinite-{step}.pt")
                 saved_bad += 1
-        with torch.no_grad():
-            for pe, p in zip(ema.parameters(), net.parameters()):
-                pe.mul_(args.ema).add_(p.detach(), alpha=1 - args.ema)
+        with torch.no_grad():  # the same sums as a loop over the parameters, in a few kernels instead of ~1100
+            torch._foreach_mul_(ema_p, args.ema)
+            torch._foreach_add_(ema_p, net_p, alpha=1 - args.ema)
         step += 1
         t_data += t1 - t0
         t_step += time.perf_counter() - t1
-        run_loss += float(loss.detach())
+        run_loss += loss.detach()
         run_l1 += parts["l1"]
         run_spec += parts["stft"]
         seen += 1
 
         if step % args.report_every == 0:
             wall = time.time() - t_report
-            row = {"step": step, "loss": round(run_loss / seen, 5), "l1": round(run_l1 / seen, 5),
-                   "stft": round(run_spec / seen, 5), "lr": float(f"{lr_at(step, args):.3g}"),
-                   **({"guard": round(run_guard / max(n_guard, 1), 5)} if guard is not None else {}),
-                   **({"hat": round(run_hat / seen, 5)} if args.hat_loss > 0 else {}),
+            row = {"step": step, "loss": round(float(run_loss) / seen, 5), "l1": round(float(run_l1) / seen, 5),
+                   "stft": round(float(run_spec) / seen, 5), "lr": float(f"{lr_at(step, args):.3g}"),
+                   **({"guard": round(float(run_guard) / max(n_guard, 1), 5)} if guard is not None else {}),
+                   **({"hat": round(float(run_hat) / seen, 5)} if args.hat_loss > 0 else {}),
                    "grad": round(float(grad), 3), "skipped": skipped, "s_per_step": round(wall / seen, 2),
                    "data_wait": round(t_data / seen, 2), "net": round(t_step / seen, 2),
                    "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}

@@ -316,26 +316,51 @@ def _mag(x: torch.Tensor, n_fft: int, hop: int) -> torch.Tensor:
 RESOLUTIONS = ((2048, 512), (1024, 256), (512, 128))
 
 
-def stems_loss(est: torch.Tensor, ref: torch.Tensor) -> tuple[torch.Tensor, dict]:
+def est_mags(x: torch.Tensor) -> list[torch.Tensor]:
+    """_mag at each of RESOLUTIONS, shaped (*x.shape[:-1], F, T). Worked out once for an estimate and passed to every
+    loss taken on it (the truth's, the guard's, the hat loss), its STFTs run and backpropagate once, not three
+    times (train/STEMS.md, "Fewer small kernels")."""
+    out = []
+    for n, h in RESOLUTIONS:
+        m = _mag(x, n, h)
+        out.append(m.view(*x.shape[:-1], *m.shape[-2:]))
+    return out
+
+
+def stems_loss(est: torch.Tensor, ref: torch.Tensor, mags: list[torch.Tensor] | None = None) -> tuple[torch.Tensor, dict]:
     """L1 on the waveforms plus L1 on multi-resolution STFT magnitudes. est, ref: (B, S, C, N),
-    already divided by each mix's level, so loud and quiet songs weigh the same."""
+    already divided by each mix's level, so loud and quiet songs weigh the same. `mags`: est_mags(est), when
+    it is shared with other losses on the same estimate (the same numbers as working them out here).
+    The parts come back as detached tensors: float() them when reporting, not every step (each float() waits for
+    the GPU to finish)."""
     time = (est - ref).abs().mean()
-    spec = sum((_mag(est, n, h) - _mag(ref, n, h)).abs().mean() for n, h in RESOLUTIONS) / len(RESOLUTIONS)
-    return time + spec, {"l1": float(time.detach()), "stft": float(spec.detach())}
+    mags = est_mags(est) if mags is None else mags
+    spec = sum((m - _mag(ref, n, h).view_as(m)).abs().mean() for m, (n, h) in zip(mags, RESOLUTIONS)) / len(RESOLUTIONS)
+    return time + spec, {"l1": time.detach(), "stft": spec.detach()}
 
 
-def hat_loss(est: torch.Tensor, ref: torch.Tensor, lo: float = 6000.0, hi: float = 16000.0) -> torch.Tensor:
+def hat_band(lo: float = 6000.0, hi: float = 16000.0, n_fft: int = 2048) -> slice:
+    """The bins k with lo <= k * RATE / n_fft < hi, as a slice (a boolean mask on the GPU would wait for it)."""
+    return slice(math.ceil(lo * n_fft / RATE), math.ceil(hi * n_fft / RATE))
+
+
+def hat_loss(est: torch.Tensor, ref: torch.Tensor, est_mag: torch.Tensor | None = None,
+             lo: float = 6000.0, hi: float = 16000.0) -> torch.Tensor:
     """live2: L1 between the 6-16 kHz STFT magnitudes (hats, cymbals, a snare's crack) of one lane, est and ref
     (B, C, N). live1's drum lane held 38 % of the app's hats against SpectraGateV11's 46 %: the rest went to
-    synth. The magnitude is _mag's (safe gradient)."""
-    w = torch.hann_window(2048, device=est.device)
-    band = (torch.fft.rfftfreq(2048, 1 / RATE) >= lo) & (torch.fft.rfftfreq(2048, 1 / RATE) < hi)
+    synth. The magnitude is _mag's (safe gradient). `est_mag`: est's 2048-point magnitudes (B, C, F, T) from
+    est_mags (RESOLUTIONS[0]), when they are already worked out."""
+    band = hat_band(lo, hi)
 
     def mag(x):
-        z = torch.stft(x.reshape(-1, x.shape[-1]), 2048, 512, window=w, return_complex=True)[:, band.to(x.device)]
-        return (torch.view_as_real(z).square().sum(-1) + 1e-12).sqrt()
+        return _mag(x, 2048, 512)[:, band]
 
-    return (mag(est) - mag(ref)).abs().mean()
+    if est_mag is None:
+        e = mag(est)
+    else:
+        assert RESOLUTIONS[0] == (2048, 512) and est_mag.shape[-2] == 1025, est_mag.shape
+        e = est_mag[..., band, :]
+    return (e - mag(ref).view_as(e)).abs().mean()
 
 
 def floored_sdr(est: torch.Tensor, ref: torch.Tensor, mix: torch.Tensor, tau: float = TAU) -> torch.Tensor:
