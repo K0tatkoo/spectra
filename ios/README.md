@@ -27,7 +27,9 @@ ios/
 
 The player bar shows the tempo of whatever is heard, with a light that flashes
 on the beat and the other count (half or double time) small beside it; tapping
-it opens the tempo over time and a button to show the other count instead.
+it opens the tempo over time, the beats of the bar (3 or 4 boxes, the one
+heard now lit; tap on the 1 to set it) and a button to show the other count
+instead.
 Spectra counts the way DJs do (drum & bass 174, dubstep 140, hip-hop 90). Live
 (the mic, other apps) it reads the newest 8 s every half second; a file is read
 whole in the background (about 4 s for a song), so its tempo curve and every

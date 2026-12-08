@@ -61,6 +61,22 @@ public final class TempoTracker {
         onsets.push(x) { row in self.frame(row) }
     }
 
+    /// The beats ticked since the last call (stream frames); needs `recordBeats`.
+    public func drainBeats() -> [Double] {
+        let b = beats
+        beats.removeAll(keepingCapacity: true)
+        return b
+    }
+
+    /// Kick and snare on stream frame `frame`, from the onset rows still held (for `LiveBars`).
+    public func onsetAt(_ frame: Int) -> (kick: Double, snare: Double) {
+        unroll()
+        let rows = ringRows
+        return flat.withUnsafeBufferPointer {
+            Bars.onsetAt(UnsafeBufferPointer(rebasing: $0[0..<(rows * TempoOnsets.width)]), frame: frame, start: framesSeen - rows)
+        }
+    }
+
     /// Forgets everything (a new source).
     public func reset() {
         ringRows = 0; ringHead = 0; framesSeen = 0

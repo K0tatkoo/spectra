@@ -17,6 +17,11 @@ struct TempoNow {
     var fromSong = false
     /// What a swap to the other count is kept against: the song's tempo, or the live reading's.
     var swapKey: Double = 0
+    /// Beats per bar, and where the beat heard now falls in it (0 = beat 1); nil until known.
+    var perBar: Int?
+    var barPos: Int?
+    /// A file: the time into it heard now, for setting the 1.
+    var songTime: Double?
 
     @MainActor static func read(_ model: AppModel) -> TempoNow {
         var t = TempoNow()
@@ -37,6 +42,11 @@ struct TempoNow {
             if e.steady, file.isPlaying, !model.frozen, let last = song.beats(around: heard).last {
                 t.flash = exp(-(heard - last) / 0.1)
             }
+            if e.steady, let bars = r.songBars, let i = song.beatIndex(atOrBefore: heard) {
+                t.perBar = bars.perBar
+                t.barPos = bars.position(i)
+                t.songTime = heard
+            }
         } else if let e = r.estimate {
             t.status = !e.steady ? .noBeat : e.confident ? .steady : .weak
             t.bpm = e.bpm
@@ -46,6 +56,11 @@ struct TempoNow {
                 let now = ProcessInfo.processInfo.systemUptime
                 let last = at + floor((now - at) / p) * p
                 t.flash = exp(-(now - last) / 0.1)
+                if let m = r.barPerBar, let ref = r.barRefUptime, let pos = r.barRefPos {
+                    let k = Int(floor((now - ref) / p + 1e-6))
+                    t.perBar = m
+                    t.barPos = ((pos + k) % m + m) % m
+                }
             }
         }
         if model.tempoSwapped(for: t.swapKey), t.status == .steady || t.status == .weak {
@@ -161,6 +176,8 @@ struct TempoSheet: View {
                     }
                     Text(t.status == .steady ? "Steady beat" : "Weak beat: a rough reading")
                         .font(.subheadline).foregroundStyle(.secondary)
+                    BarRow(t: t)
+                        .padding(.top, 6)
                 case .noBeat:
                     Text("No steady beat").font(.title2.weight(.semibold))
                     Text("Speech, free tempo or a held sound").font(.subheadline).foregroundStyle(.secondary)
@@ -283,5 +300,41 @@ struct TempoGraph: View {
     private func clock(_ s: Double) -> String {
         let v = Int(s.isFinite ? s : 0)
         return String(format: "%d:%02d", v / 60, v % 60)
+    }
+}
+
+
+/// The beats of the bar under the tempo: a box per beat (3 or 4), the beat
+/// heard now lit. Tapping it on the 1 sets the 1 there.
+struct BarRow: View {
+    let t: TempoNow
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let m = t.perBar {
+            Button { model.setBarOne(t) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        ForEach(0..<m, id: \.self) { k in
+                            let on = t.barPos == k
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(Color.accentColor.opacity(on ? 0.35 + 0.65 * max(t.flash, 0.4) : 0.15))
+                                .overlay(alignment: .bottomLeading) {
+                                    Text("\(k + 1)").font(.caption2.weight(.semibold)).monospacedDigit()
+                                        .foregroundStyle(on ? Color.white : Color.secondary)
+                                        .padding(.leading, 5).padding(.bottom, 2)
+                                }
+                                .frame(width: 44, height: 22)
+                        }
+                    }
+                    Text("\(m) beats a bar · tap on the 1 to set it").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t.barPos.map { "Beat \($0 + 1) of \(m)" } ?? "\(m) beats a bar")
+            .accessibilityHint("Tap on the first beat of the bar to set it")
+        } else if t.status == .steady || t.status == .weak {
+            Text("Finding the bars…").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

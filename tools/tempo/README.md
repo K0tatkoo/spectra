@@ -55,6 +55,32 @@ Beats (F-measure, 70 ms): file mode GTZAN 78.9, Ballroom 81.9; live 66–70.
 Confidence ≥ 0.08 is right (acc 2) ~95 % of the time; under 0.03 under half.
 Speech, noise, held chords and silence read "no steady beat".
 
+## Bars (bars.py)
+
+Under the tempo the app shows the beats of the bar, the one heard now lit.
+For each beat, from the sound between it and the next: how much the spectrum,
+the chroma and the bass note change going into it, and how hard the kick is
+on it. Beats per bar: whether the beat spectra look more alike 3 apart or 4
+apart (3 only by a clear margin, 0.15: most music is in 4). Beat 1: of the 3
+or 4 places in the bar, the one where the weighted cues stand out most
+(spectrum 0.5, chroma 0.5, bass 1, kick 0.5; the snare's backbeat helped pop
+and hurt ballroom, so 0).
+
+Measured on GTZAN and Ballroom, whose labels give every beat's place in the
+bar (`bars_eval.py`, `bars_live_eval.py`):
+
+| | 3 or 4 right | beat 1, F (70 ms) | always 4, first beat = 1 |
+|---|---|---|---|
+| GTZAN, file mode | 91.4 % | 45.6 (53 where our count = the label's) | 20.1 |
+| Ballroom, file mode | 82.2 % | 50.9 (57) | 34.5 |
+| GTZAN, live (after 15 s of a 30 s clip) | 84 % | 30 | |
+| Ballroom, live | 77 % | 29 | |
+
+Beat 1 is right about half the time: that is about what signal maths can do
+(trained models reach 70-80 %), so the listener can tap the bar on the 1 and
+it stays there (live, until the tempo moves on). Live counts beats by time,
+not by the clock's ticks, which skip one now and then when the tempo shifts.
+
 ## Running it
 
     uv venv --python /usr/bin/python3 ~/datasets/tempo/.venv

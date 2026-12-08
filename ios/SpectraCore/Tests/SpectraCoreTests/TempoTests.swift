@@ -118,3 +118,73 @@ import SpectraFixtures
         print(String(format: "tempo live: %.2f ms per second of audio", secs * 1000 / (Double(x.count) / Double(f.int("sampleRate")))))
     }
 }
+
+/// Beats per bar and beat 1 (Bars.swift) against tools/tempo/bars.py, on the same fixture.
+@Suite struct BarsTests {
+
+    @Test func songBarsMatchReference() throws {
+        let f = try Fixture.load("tempo")
+        let x = f.f32("input")
+        let sr = f.int("sampleRate")
+        let beats = f.f64("songBeats")
+        let env = f.f32("onsets")
+        let spectra = BeatSpectra(sampleRate: sr)
+        let diffs = zip(beats.dropFirst(), beats).map { $0 - $1 }.sorted()
+        let period = diffs.count % 2 == 1 ? diffs[diffs.count / 2] : 0.5 * (diffs[diffs.count / 2 - 1] + diffs[diffs.count / 2])
+        var got: [BeatSpectrum] = []
+        x.withUnsafeBufferPointer { all in
+            for i in beats.indices {
+                let a = beats[i], b = i + 1 < beats.count ? beats[i + 1] : a + period
+                let i0 = Int(a * Double(sr)), i1 = min(all.count, Int(b * Double(sr)))
+                got.append(spectra.analyse(UnsafeBufferPointer(rebasing: all[i0..<max(i0, i1)])))
+            }
+        }
+        #expect(f.int("specBands") == Bars.specBands)
+        // both in double precision, both through an FFT of the same size
+        #expect(mismatch(got.flatMap(\.spec), f.f64("beatSpec"), abs: 1e-9, rel: 1e-9) == nil)
+        #expect(mismatch(got.flatMap(\.chroma), f.f64("beatChroma"), abs: 1e-9, rel: 1e-9) == nil)
+        #expect(mismatch(got.flatMap(\.bass), f.f64("beatBass"), abs: 1e-9, rel: 1e-9) == nil)
+        let frames = f.i32("songBeatFrames").map(Int.init)
+        let ks = env.withUnsafeBufferPointer { e in frames.map { Bars.onsetAt(e, frame: $0) } }
+        #expect(ks.map(\.kick) == f.f64("beatKick"))
+        #expect(ks.map(\.snare) == f.f64("beatSnare"))
+        let r = BarFinder.find(got, kick: ks.map(\.kick), snare: ks.map(\.snare))
+        #expect(r.perBar == f.int("barsPerBar"))
+        #expect(r.first == f.int("barsFirst"))
+        #expect(Swift.abs(r.sim3 - f.double("barsSim3")) < 1e-9)
+        #expect(Swift.abs(r.sim4 - f.double("barsSim4")) < 1e-9)
+        #expect(Swift.abs(r.strength - f.double("barsStrength")) < 1e-9)
+    }
+
+    @Test func liveBarsMatchReference() throws {
+        let f = try Fixture.load("tempo")
+        let x = f.f32("input")
+        let sr = f.int("sampleRate")
+        let block = f.int("block")
+        let t = TempoTracker(sampleRate: sr)
+        t.recordBeats = true
+        let bars = LiveBars(sampleRate: sr)
+        let hop = Double(t.onsets.hop)
+        var counts: [Int32] = [], perBar: [Int32] = [], phase: [Int32] = []
+        x.withUnsafeBufferPointer { all in
+            var i = 0
+            while i < all.count {
+                let n = min(block, all.count - i)
+                t.push(UnsafeBufferPointer(rebasing: all[i..<(i + n)]))
+                i += n
+                for b in t.drainBeats() {
+                    bars.tick(frame: b, period: t.clock.period!, audio: { a, c in
+                        let lo = min(all.count, Int(a * hop)), hi = min(all.count, Int(c * hop))
+                        return Array(all[lo..<max(lo, hi)])
+                    }, onsetAt: { t.onsetAt($0) })
+                    counts.append(Int32(bars.count))
+                    perBar.append(Int32(bars.shown?.perBar ?? 0))
+                    phase.append(Int32(bars.shown?.phase ?? -1))
+                }
+            }
+        }
+        #expect(counts == f.i32("liveBarCount"))
+        #expect(perBar == f.i32("liveBarPerBar"))
+        #expect(phase == f.i32("liveBarPhase"))
+    }
+}

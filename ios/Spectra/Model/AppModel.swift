@@ -78,6 +78,15 @@ final class AppModel {
         return Swift.abs(bpm / base - 1) < 0.08
     }
 
+    /// The listener tapped the bar on the 1: the beat heard now becomes beat 1.
+    func setBarOne(_ now: TempoNow) {
+        if let s = now.songTime {
+            engine.tempo.setSongOne(at: s)
+        } else {
+            engine.tempo.setLiveOne(at: ProcessInfo.processInfo.systemUptime)
+        }
+    }
+
     /// Shows the other count, or goes back to the DJ count. `key` is the DJ-count reading it is kept
     /// against: a file's whole-song tempo, or the live one.
     func swapTempoCount(key: Double) {

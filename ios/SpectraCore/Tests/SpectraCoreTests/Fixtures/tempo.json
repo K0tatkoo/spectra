@@ -5,6 +5,31 @@
    "offset": 2164900,
    "type": "f64"
   },
+  "beatBass": {
+   "count": 732,
+   "offset": 2192392,
+   "type": "f64"
+  },
+  "beatChroma": {
+   "count": 732,
+   "offset": 2186536,
+   "type": "f64"
+  },
+  "beatKick": {
+   "count": 61,
+   "offset": 2198248,
+   "type": "f64"
+  },
+  "beatSnare": {
+   "count": 61,
+   "offset": 2198736,
+   "type": "f64"
+  },
+  "beatSpec": {
+   "count": 1342,
+   "offset": 2175800,
+   "type": "f64"
+  },
   "curveBpm": {
    "count": 17,
    "offset": 2174796,
@@ -29,6 +54,21 @@
    "count": 40,
    "offset": 2166524,
    "type": "f64"
+  },
+  "liveBarCount": {
+   "count": 40,
+   "offset": 2199224,
+   "type": "i32"
+  },
+  "liveBarPerBar": {
+   "count": 40,
+   "offset": 2199384,
+   "type": "i32"
+  },
+  "liveBarPhase": {
+   "count": 40,
+   "offset": 2199544,
+   "type": "i32"
   },
   "liveBeats": {
    "count": 40,
@@ -70,6 +110,11 @@
    "offset": 2116800,
    "type": "f32"
   },
+  "songBeatFrames": {
+   "count": 61,
+   "offset": 2175556,
+   "type": "i32"
+  },
   "songBeats": {
    "count": 61,
    "offset": 2175068,
@@ -78,6 +123,11 @@
  },
  "meta": {
   "bandCount": 43,
+  "barsFirst": 0,
+  "barsPerBar": 4,
+  "barsSim3": 0.05470039153042274,
+  "barsSim4": 0.8730925860610921,
+  "barsStrength": 1.3035753441789955,
   "block": 1000,
   "fftSize": 1024,
   "hop": 220,
@@ -85,6 +135,7 @@
   "songActivity": 0.06538994610309601,
   "songBpm": 174.15410212806694,
   "songConfidence": 0.21946564012062514,
-  "songOther": 87.03014387833151
+  "songOther": 87.03014387833151,
+  "specBands": 22
  }
 }

@@ -10,6 +10,7 @@ import json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 import tempo as T
+import bars as BR
 
 SR = 22050
 BLOCK = 1000      # not a multiple of the hop, so the streaming seams get tested
@@ -96,7 +97,39 @@ def main():
     w.add("curveBpm", s.curve_bpm, "f64")
     w.add("curveConfidence", s.curve_conf, "f64")
     w.add("songBeats", s.beats_s, "f64")
+
+    # bars, file mode: the song's beats, their spectra and the judgement
+    frames = np.round(s.beats_s * o.fps).astype(int)
+    spec, chroma, bass = BR.beat_spectra(x, SR, s.beats_s)
+    ks = np.array([BR.onset_at(env, f) for f in frames])
+    b = BR.find_bars(spec, chroma, bass, ks[:, 0], ks[:, 1])
+    w.add("songBeatFrames", frames, "i32")
+    w.add("beatSpec", spec, "f64")
+    w.add("beatChroma", chroma, "f64")
+    w.add("beatBass", bass, "f64")
+    w.add("beatKick", ks[:, 0], "f64")
+    w.add("beatSnare", ks[:, 1], "f64")
+    w.meta.update(barsPerBar=b.per_bar, barsFirst=b.first, barsSim3=b.sim3, barsSim4=b.sim4,
+                  barsStrength=b.strength, specBands=spec.shape[1])
+
+    # bars, live: the live tracker's ticks fed to LiveBars
+    lt2 = T.LiveTracker(SR)
+    lb = BR.LiveBars(SR)
+    seen, counts, per_bar, phase = 0, [], [], []
+    for i in range(0, len(x), BLOCK):
+        lt2.push(x[i:i + BLOCK])
+        while seen < len(lt2.beats):
+            lb.tick(lt2.beats[seen], lt2.clock.period, lambda a, c: x[int(a * o.hop):int(c * o.hop)],
+                    lt2.env, lt2.frames_seen)
+            counts.append(lb.count)
+            per_bar.append(lb.shown[0] if lb.shown else 0)
+            phase.append(lb.shown[1] if lb.shown else -1)
+            seen += 1
+    w.add("liveBarCount", counts, "i32")
+    w.add("liveBarPerBar", per_bar, "i32")
+    w.add("liveBarPhase", phase, "i32")
     w.save("tempo")
+    print(f"bars: file {b.per_bar} a bar, first {b.first} (sim3 {b.sim3:.3f} sim4 {b.sim4:.3f}); live ends {lb.shown} after {lb.count} beats")
     print(f"tempo fixture: {len(x)/SR:.0f} s, {env.shape[0]} frames, {len(h)} updates, "
           f"live ends {h[-1][1].bpm:.2f}, song {s.tempo.bpm:.2f}, {len(s.beats_s)} beats, {len(w.blob)/1e6:.1f} MB")
     print("live:", " ".join(f"{t:.1f}:{e.bpm:.1f}" for t, e in h[::4]))
