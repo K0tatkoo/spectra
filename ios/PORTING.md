@@ -6,6 +6,16 @@ algorithm drift unless something holds them together. Here, the Kotlin code
 stays the reference, and every Swift class is tested against results the Kotlin
 class produced.
 
+## The one exception: tempo
+
+Tempo (`dsp/TempoOnsets.swift`, `Tempo.swift`, `TempoTracker.swift`,
+`TempoSong.swift`) was built for iPhone first, so its reference is not Kotlin
+but `tools/tempo/tempo.py`, the numpy version it was designed and measured in
+(`tools/tempo/README.md`). `tools/tempo/fixtures.py` writes
+`Tests/SpectraCoreTests/Fixtures/tempo.*` and `TempoTests.swift` checks the Swift
+against it. When Android and Windows get tempo, port the Swift to Kotlin and
+check the Kotlin against the same fixture.
+
 ## Where things go
 
 - `ios/SpectraCore` is a Swift package with no UI and no AVFoundation. It builds
