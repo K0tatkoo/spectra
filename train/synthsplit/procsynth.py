@@ -835,12 +835,26 @@ def trance_gate(x: np.ndarray, mu: Music, rng) -> np.ndarray:
     return x * g
 
 
-def render_part(rng, mu: Music, kind: str, total: int) -> tuple[np.ndarray, str]:
-    """One synth part over the whole song, stereo (2, total), RMS 1 where it plays."""
+def to_register(notes: list[Note], centre: int) -> list[Note]:
+    """The notes moved by whole octaves so their middle sits nearest the patch's centre, none below LOWEST + 5."""
+    mid = float(np.median([n.midi for n in notes]))
+    shift = 12 * int(round((centre - mid) / 12))
+    while min(n.midi for n in notes) + shift < LOWEST + 5:
+        shift += 12
+    return [Note(n.start, n.dur, n.midi + shift, n.vel, n.legato) for n in notes]
+
+
+def render_part(rng, mu: Music, kind: str, total: int, notes: list[Note] | None = None) -> tuple[np.ndarray, str]:
+    """One synth part over the whole song, stereo (2, total), RMS 1 where it plays. `notes` (v12): play these,
+    moved to the patch's register, instead of making some up: a lead doubling or answering a vocal
+    (ownstems/melody.py, train/STEMS.md "v12")."""
     if kind == "fx":
         return render_fx(rng, mu, total)
     p = random_patch(rng, kind)
-    notes = NOTES[kind](rng, mu, mu.sections(rng), p.centre)
+    if notes is None:
+        notes = NOTES[kind](rng, mu, mu.sections(rng), p.centre)
+    elif notes:
+        notes = to_register(notes, p.centre)
     if not notes:
         return np.zeros((2, total)), p.describe()
     x, fenv, keys = render_notes(rng, p, notes, total)

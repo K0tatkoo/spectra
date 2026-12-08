@@ -2347,6 +2347,70 @@ Results on the RTX 4060 Ti, the live2 recipe (base, causal, guard, batch
 - Batch 8 now fits (11.2 GB) but is no faster per second of audio: 0.859 s a
   step, 37.3 s of audio a second against 38.1 at batch 4.
 
+**v12: leads on the vocal's melody (the owner, 2026-12-08: "build v12").** What
+is still unstable in every model of ours is vocals and synth handing the sound
+back and forth, and some synth sliding into "other". live2a's vocal lane holds
+37 % of the vocal band (the app 50 %); where ours is more than 6 dB under the
+app's, 65 % of that band sits in synth. In One Chance the louder of the two
+changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
+9 % of its band.
+- *Why, most likely.* Every training example is a made-up song or a stack of
+  parts from unrelated songs, and every generated synth, the v10 formant lead
+  included, plays its own tune at its own tempo. In real hardstyle the lead
+  plays the vocal's hook, or answers it in the same key. The model never heard
+  a voice and a synth on the same notes, so it could split them by "these two
+  do not fit together", which real songs never offer. (A reading, consistent
+  with generated mixes at 8.4 dB against real songs at 4.2; v12 tests it.)
+- *Leads on the vocal's melody* (`MixConfig.vocal_lead`, `Mixer._vocal_lead`,
+  `ownstems/melody.py`):
+  - YIN pitch every 10 ms (16 kHz, 70–1000 Hz) on the vocal line as drawn;
+    the singer's own tuning taken out; runs of one semitone at least 80 ms long
+    become notes. A line with under 4 notes, under 20 % of the clip sung, more
+    than half its voiced time off any note, or a range over two octaves is
+    not a melody (rap, speech, chops, a choir): that example draws its synth as
+    before.
+  - A random patch of a lead kind (lead, supersaw, anthem, screech, formant,
+    stab) plays those notes, moved by octaves to its register
+    (`procsynth.render_part(notes=...)`), the whole line up to 20 ms early or
+    late as a gridded lead is against a singer; a second lead on the same notes
+    a quarter of the time.
+  - 35 % of the time it answers instead (`vocal_lead_answer`): in each gap of
+    at least 0.4 s after a phrase, the phrase's last 2–5 notes again.
+  - On synthetic sung lines the tracker returns exactly the notes sung, with
+    vibrato and a singer 0.3 semitones sharp or 0.4 flat (`tests/test_melody.py`).
+    On the catalog, about half the vocal lines it is offered are melodic
+    enough; at `vocal_lead` 0.6 that is about one example in eight. Mostly
+    VocalSet lines and ccMixter a cappellas, EDM-processed ones included.
+    Vocal and lead sit within a few dB of each other and sound together in
+    72–98 % of the 10 ms frames (6 examples measured; two stacked supersaws
+    are too smeared for YIN to hear back, as expected).
+- *8 s examples* (`--seconds 8`, was 4): twice as much of the line to follow.
+  0.95 s a step and 11.2 GB at batch 4 (4 s: 0.41 s, 5.7 GB). The mixer takes
+  0.62 s an example at 8 s.
+- *The teacher steps back where the new examples are.* As in live2, V11 is
+  the teacher on all five lanes on ordinary examples and real songs
+  (`--guard-lanes all --guard-real`, 0.5). An example with a lead on the
+  vocal's melody is flagged new (`MixStream`), like an EDM vocal or a horn
+  beside the vocal: it trains on the truth alone, so the split it teaches is
+  not pulled back to V11's.
+- *live2's recipe besides*: real songs 0.15, the hat loss 0.5, horns ×1.5 with
+  harmon mutes, EDM-processed vocals 0.25 with a formant lead beside them.
+- *A new check* (`--vlead-clips 24`, `training.vocallead_set`): held-out
+  examples whose synth is a lead on the vocal's melody, scored as
+  `vlead_vocals_sdr` and `vlead_synth_sdr`. Logged, not in the pick. V11 on
+  it at the start: vocals 6.81 dB, synth 6.85, against 8.79 and 7.75 on the ordinary held-out set: a voice and a lead on the same notes cost V11 2 dB on vocals.
+- *Smoke run* (200 steps, small checks): 0.90 s a step and no wait for data after the first 25 steps, no step skipped, the guard loss 0.02-0.15. In 200 steps nothing moved more than 0.06 dB (vlead vocals 6.85, synth 6.91; held-out mean 9.21; real songs 4.20), as expected.
+- *The run* (`tools/desktop-run-v12.cmd`, the task "Spectra stems v12" from
+  `tools/desktop-schedule-v12.ps1 -At <time>`): 30,000 steps at 1e-4 from
+  `C:\stems-runs\v11f\best.pt` (~8 h), then renders of the 24 songs (final
+  and best), a page app / V11 / v12 final, a page V11 vs v12 final, the
+  measurements against V11 (flips a minute and the vocals' share in
+  `drum_where`, `synth_where`, dips, bands, timelines of One Chance, The Doo
+  Bop Song, In The Cold, Fight For Something) and MUSDB18-HQ.
+- *Decide by:* One Chance's flips and vocal share, the vocal band against the
+  app, synth staying at V11's level (In The Cold after the drop), the new check,
+  and the owner's ear on the V11-vs-v12 page.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is

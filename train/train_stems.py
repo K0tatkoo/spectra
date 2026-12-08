@@ -42,7 +42,7 @@ from ownstems import STEMS  # noqa: E402
 from ownstems.model import ModelConfig, StemsNet, net_from_checkpoint  # noqa: E402
 from ownstems.ledger import Catalog, Ledger  # noqa: E402
 from ownstems.training import (MixStream, est_mags, fixed_set, hat_loss, leak_scores, leak_set,  # noqa: E402
-                               stems_loss, synth_scores, synth_set, realsong_set, valid_signature, validate, worker_init)
+                               stems_loss, synth_scores, vocallead_set, synth_set, realsong_set, valid_signature, validate, worker_init)
 
 RATE = 44100
 
@@ -157,6 +157,9 @@ def main():
                          "see training.synth_set")
     ap.add_argument("--synth-weight", type=float, default=0.3,
                     help="dB of pick per dB of the synth lane's SDR on the real synth check")
+    ap.add_argument("--vlead-clips", type=int, default=0,
+                    help="v12: held-out examples whose synth plays the vocal's own melody (training.vocallead_set), "
+                         "scored as vlead_vocals_sdr / vlead_synth_sdr; logged, not in the pick")
     ap.add_argument("--realsong-clips", type=int, default=0,
                     help="held-out real-song windows for the real-song check (0 = none); see training.realsong_set")
     ap.add_argument("--realsong-weight", type=float, default=0.0,
@@ -322,6 +325,23 @@ def main():
             print(f"real-song check: {len(realsong.get('mix', []))} windows of {realsong.get('songs', 0)} held-out songs "
                   f"in {time.time() - t0:.0f} s", flush=True)
 
+    vlead_path = out / "vlead.pt"
+    vlead = {}
+    if args.vlead_clips > 0:
+        if vlead_path.exists():
+            vlead = torch.load(vlead_path, weights_only=False)
+        else:
+            t0 = time.time()
+            vlead = vocallead_set(args.root, args.valid_seconds + warm, args.vlead_clips, seed=780)
+            if vlead:
+                atomic_save(vlead, vlead_path)
+            print(f"vocal-lead check: {len(vlead.get('mix', []))} held-out examples with a lead on the vocal's "
+                  f"melody in {time.time() - t0:.0f} s", flush=True)
+
+    def vlead_scores(model) -> dict:
+        v = validate(model, vlead, skip=skip)
+        return {f"vlead_{k}": v[k] for k in ("vocals_sdr", "synth_sdr", "mean_sdr") if k in v}
+
     # A new seed per start, so a resumed run hears new songs rather than the first ones again.
     guard = None
     s_i = STEMS.index("synth")
@@ -377,6 +397,8 @@ def main():
             row["valid"].update({f"real_{k}": v for k, v in rs.items() if not k.startswith("hardstyle")})
             row["valid"]["pick"] = round(row["valid"].get("pick", row["valid"]["mean_sdr"])
                                          + args.realsong_weight * rs["mean_sdr"], 3)
+        if vlead:  # v12: vocals and synth on the same notes (logged only)
+            row["valid"].update(vlead_scores(ema))
         if guard is not None:  # how far the synth lane has moved from the guard's on the held-out set (dB)
             with torch.no_grad():
                 gm = normalised(valid["mix"], valid["stems"])[0]
@@ -407,6 +429,8 @@ def main():
             if realsong:
                 ref["valid"].update({f"real_{k}": v for k, v in validate(guard, realsong, skip=skip).items()
                                      if not k.startswith("hardstyle")})
+            if vlead:
+                ref["valid"].update(vlead_scores(guard))
             guard.eval()
             log({"step": 0, "event": "reference: the guard", **ref})
         if init:

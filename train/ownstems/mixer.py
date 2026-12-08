@@ -74,7 +74,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import ndimage, signal
 
-from . import RATE, STEMS
+from . import RATE, STEMS, melody
 from .audio import Library
 from .ledger import Clip
 from .loudness import lufs
@@ -174,6 +174,12 @@ class MixConfig:
     # is a voice-like formant lead, so the two are heard side by side.
     edm_vocals: float = 0.0
     edm_contrast: float = 0.0
+    # v12 (train/STEMS.md, "v12"): the chance a catalog example whose vocal sings a clear melody takes for its
+    # synth a generated lead on that melody (Mixer._vocal_lead, ownstems/melody.py), and then the chance the
+    # lead answers the phrases in the gaps instead of doubling them. Hardstyle leads play the vocal's hook;
+    # until now every synth in training played its own tune at its own tempo.
+    vocal_lead: float = 0.0
+    vocal_lead_answer: float = 0.35
 
 
 def _db(x: float) -> float:
@@ -669,6 +675,7 @@ class Mixer:
         stems = np.zeros((len(STEMS), 2, n), dtype=np.float64)
         info: dict = {"clips": {}, "generated": False, "made": []}
         used: set[str] = set()
+        vocal = None  # v12: the vocal line as drawn, before its colour, for a lead to play its melody
         growl = self._growl(rng, n) if self.generators and rng.random() < cfg.gen_growl else None
         if growl is not None:
             info["growl"] = growl["desc"]
@@ -699,6 +706,12 @@ class Mixer:
                     info["horn"] = True
                     stems[i] = self._colour(x, stem, rng, cfg.stem_gain_db[stem])
                     continue
+            if stem == "synth" and vocal is not None and self.generators and rng.random() < cfg.vocal_lead:
+                x = self._vocal_lead(vocal, rng, n, info)
+                if x is not None:  # else the line sings no clear melody: an ordinary synth draw
+                    stems[i] = self._colour(x, stem, rng, cfg.stem_gain_db[stem])
+                    info["made"].append(stem)
+                    continue
             if rng.random() < cfg.absent[stem]:
                 continue
             layers = []
@@ -719,8 +732,45 @@ class Mixer:
                 if x is not None:
                     layers.append(x * _db(rng.uniform(-6, 0)))
             if layers:
+                if stem == "vocals" and cfg.vocal_lead > 0:
+                    vocal = layers[0]
                 stems[i] = self._colour(np.sum(layers, axis=0), stem, rng, cfg.stem_gain_db[stem])
         return self._finish(stems, info, rng, cfg.master, cfg.loudness_db)
+
+    LEAD_KINDS = ("lead", "supersaw", "anthem", "screech", "formant", "stab")
+    LEAD_P = (0.3, 0.2, 0.15, 0.1, 0.15, 0.1)
+
+    def _vocal_lead(self, vocal: np.ndarray, rng, n: int, info: dict) -> np.ndarray | None:
+        """v12: a generated lead on the vocal's own melody (ownstems/melody.py), as hardstyle leads play the
+        vocal's hook: doubling the line in its own time, or (vocal_lead_answer) answering each phrase in the gap
+        after it. A random patch of a lead kind, the notes moved by octaves to its register, the whole line a
+        few ms early or late as a lead on the grid is against a singer; a second lead on the same notes a quarter
+        of the time, as leads are layered. None when the line sings no clear melody."""
+        from synthsplit import procsynth
+
+        sung = melody.sung_notes(vocal)
+        if not sung:
+            return None
+        answer = rng.random() < self.cfg.vocal_lead_answer
+        if answer:
+            sung = melody.answer_notes(sung, n / RATE, rng)
+            if len(sung) < 2:
+                return None
+        lag = float(rng.uniform(-0.02, 0.02))
+        notes = [procsynth.Note(max(0.0, s.start + lag), s.dur if s.legato else s.dur * float(rng.uniform(0.85, 1.0)),
+                                s.midi, float(rng.uniform(0.75, 1.0)), s.legato) for s in sung]
+        mu = procsynth.Music(rng, n / RATE + 0.5)  # its tempo only sets the delay and gate times
+        kinds = [str(rng.choice(self.LEAD_KINDS, p=self.LEAD_P))]
+        if rng.random() < 0.25:
+            kinds.append(str(rng.choice(self.LEAD_KINDS, p=self.LEAD_P)))
+        out = np.zeros((2, n))
+        for k, kind in enumerate(kinds):
+            x, _ = procsynth.render_part(rng, mu, kind, n, notes=notes)
+            out += x[:, :n] * (1.0 if k == 0 else _db(rng.uniform(-6, 0)))
+        if rms_db(out) <= self.cfg.min_rms_db:
+            return None
+        info["vocal_lead"] = f"{'answer' if answer else 'double'} {'+'.join(kinds)}"
+        return out
 
     def _song(self, rng: np.random.Generator) -> Example:
         """A made-up hardstyle song: its drums, bass and synth all from one generated song."""

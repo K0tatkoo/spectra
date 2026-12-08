@@ -25,7 +25,8 @@ TAU = 1e-3
 class MixStream(IterableDataset):
     """An endless stream of (mix (C, N), stems (S, C, N)) float32 tensors; with `flags` (v11) also a guard
     flag per example: 1.0 for an ordinary example, 0.0 for one built from what the base model never trained on
-    (an EDM-processed vocal, a horn beside the vocal, the formant-lead contrast), where the synth guard stays off.
+    (an EDM-processed vocal, a horn beside the vocal, the formant-lead contrast, v12's lead on the vocal's
+    melody), where the guard stays off.
     A real song with none of those is 0.75 (live2): v11's guard (> 0.9) skips it, live2's --guard-real takes it."""
 
     def __init__(self, root, cfg: MixConfig, seed: int, flags: bool = False):
@@ -42,7 +43,7 @@ class MixStream(IterableDataset):
         while True:
             ex = mixer.example(rng)
             if self.flags:
-                new = any(ex.info.get(k) for k in ("edm_vocal", "horn", "contrast"))
+                new = any(ex.info.get(k) for k in ("edm_vocal", "horn", "contrast", "vocal_lead"))
                 flag = 0.0 if new else 0.75 if ex.info.get("real_song") else 1.0
                 yield torch.from_numpy(ex.mix), torch.from_numpy(ex.stems), torch.tensor(flag)
             else:
@@ -81,6 +82,30 @@ def fixed_set(root, cfg: MixConfig, count: int, seed: int) -> dict:
         hardstyle.append(bool(ex.info.get("generated")))
     return {"mix": torch.stack(mixes), "stems": torch.stack(stems), "hardstyle": torch.tensor(hardstyle),
             "signature": valid_signature(lib.catalog, cfg)}
+
+
+def vocallead_set(root, seconds: float, count: int, seed: int) -> dict:
+    """v12: held-out examples whose synth is a generated lead on the vocal's own melody, doubling or answering it
+    (Mixer._vocal_lead), to score how vocals and synth come apart when they play the same notes. Built once and
+    kept like the held-out set. {} when no held-out vocal sings a clear melody."""
+    from .audio import Library
+
+    lib = Library(root)
+    cfg = MixConfig(seconds=seconds, split="valid", vocal_lead=1.0, generated_song=0.0, real_song=0.0,
+                    gen_growl=0.0, absent={**MixConfig().absent, "vocals": 0.0})
+    mixer = Mixer(lib, cfg)
+    rng = np.random.default_rng(seed)
+    mixes, stems = [], []
+    for _ in range(count * 20):
+        if len(mixes) >= count:
+            break
+        ex = mixer.example(rng)
+        if ex.info.get("vocal_lead"):
+            mixes.append(torch.from_numpy(ex.mix))
+            stems.append(torch.from_numpy(ex.stems))
+    if not mixes:
+        return {}
+    return {"mix": torch.stack(mixes), "stems": torch.stack(stems), "hardstyle": torch.zeros(len(mixes), dtype=torch.bool)}
 
 
 def realsong_set(root, seconds: float, count: int, seed: int) -> dict:
