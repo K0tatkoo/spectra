@@ -23,6 +23,7 @@ struct RootView: View {
         .preferredColorScheme(model.colorScheme)
         .sheet(isPresented: $model.showSettings) { SettingsView() }
         .sheet(isPresented: $model.showSource) { SourceSheet() }
+        .sheet(isPresented: $model.showTempo) { TempoSheet() }
         .fileImporter(isPresented: $model.showFileImporter, allowedContentTypes: [.audio]) { result in
             if case .success(let url) = result { model.importFile(url) }
         }

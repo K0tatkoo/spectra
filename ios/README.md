@@ -7,7 +7,8 @@ of the shared Kotlin engine, checked against it.
 ```
 ios/
 ├─ SpectraCore/      Swift package: the engine. Builds and tests on the Mac, no simulator.
-│  ├─ Sources/SpectraCore    dsp/, dsp/nes, audio/, paint/, settings/: same files as the Kotlin
+│  ├─ Sources/SpectraCore    dsp/, dsp/nes, audio/, paint/, settings/: same files as the Kotlin;
+│  │                         dsp/Tempo*: the tempo and the beat (iPhone first, from tools/tempo)
 │  ├─ Sources/SpectraStems   stems/: the stem separator and synth splitter, on ONNX Runtime;
 │  │                         gate/: SpectraGate over a playing file, separated ahead of the playhead
 │  └─ Tests/                 every class against the Kotlin engine's own results (fixtures)
@@ -21,6 +22,19 @@ ios/
 ├─ project.yml       XcodeGen: `cd ios && xcodegen` regenerates Spectra.xcodeproj
 └─ PORTING.md        the rules that keep the Swift engine and the Kotlin one in step
 ```
+
+## Tempo
+
+The player bar shows the tempo of whatever is heard, with a light that flashes
+on the beat and the other count (half or double time) small beside it; tapping
+it opens the tempo over time and a button to show the other count instead.
+Spectra counts the way DJs do (drum & bass 174, dubstep 140, hip-hop 90). Live
+(the mic, other apps) it reads the newest 8 s every half second; a file is read
+whole in the background (about 4 s for a song), so its tempo curve and every
+beat are known ahead. "No steady beat" for speech, free tempo or a held sound.
+Signal maths only, no model: the method and its measurements are in
+`tools/tempo/README.md` (GiantSteps 95 %, GTZAN 92 %, Ballroom 95 % right up to
+an octave).
 
 ## Build and run
 

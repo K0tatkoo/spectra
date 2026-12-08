@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Synchronization
 import SpectraCore
@@ -40,6 +41,8 @@ final class AudioEngine: @unchecked Sendable {
     /// written — two floats a frame is nothing — so a page that starts showing
     /// finds the present there, not whatever was playing the last time.
     let beamFeed = StereoFeed(capacityFrames: beamHistory)
+    /// The tempo and the beat, for the player bar (TempoHub).
+    let tempo = TempoHub()
 
     private let settingsBox = Mutex(Settings())
     private let frameBox = Mutex<AnalysisFrame?>(nil)
@@ -184,6 +187,18 @@ final class AudioEngine: @unchecked Sendable {
             scopes.attachFile(file.url, separateNow: s.stemEngine == .gate, style: s.songStyle,
                               player: file.stemPlayer) { [weak file] in file?.playheadAt44k ?? 0 }
         }
+        // Tempo: live on what is heard, and a file read whole in the background. The live beat times are
+        // placed back by how far the analysed sound is from the heard one: the mic hears it before the
+        // block arrives; a file's tap reads it before the speaker plays it.
+        let session = AVAudioSession.sharedInstance()
+        let latency: Double = switch cap {
+        case is FileCapture: -(session.outputLatency + session.ioBufferDuration)
+        case is MicCapture: session.inputLatency + session.ioBufferDuration
+        default: 0.05
+        }
+        tempo.begin(sampleRate: rate, latency: latency)
+        tempo.attachFile((cap as? FileCapture)?.url)
+        defer { tempo.end() }
         let scopeL = MonoRing(size: Self.scopeSpan)
         let scopeR = MonoRing(size: Self.scopeSpan)
         var column = [UInt8](repeating: 0, count: Self.spectrogramRows)
@@ -299,6 +314,7 @@ final class AudioEngine: @unchecked Sendable {
             if channels == 2 {
                 for i in 0..<frames { left[i] = (left[i] + right[i]) * 0.5 }
             }
+            tempo.feed(left, count: frames)
             ring.write(left, offset: 0, count: frames)
 
             let dtMs = Float(hop) * 1000 / Float(rate)

@@ -67,6 +67,22 @@ final class AppModel {
 
     var showSettings = false
     var showSource = false
+    var showTempo = false
+    /// The tempo counted the other way (half or double time) from the DJ count: set to the tempo it was
+    /// swapped at, and dropped when the music moves on to another tempo or the source changes.
+    private(set) var tempoSwapBase: Double?
+
+    /// Whether `bpm`, a DJ-count reading, is shown counted the other way.
+    func tempoSwapped(for bpm: Double) -> Bool {
+        guard let base = tempoSwapBase, bpm > 0 else { return false }
+        return Swift.abs(bpm / base - 1) < 0.08
+    }
+
+    /// Shows the other count, or goes back to the DJ count. `key` is the DJ-count reading it is kept
+    /// against: a file's whole-song tempo, or the live one.
+    func swapTempoCount(key: Double) {
+        tempoSwapBase = tempoSwapBase == nil ? key : nil
+    }
     var showFileImporter = false
     /// The welcome tour, up on a fresh install until it is finished or skipped.
     /// Nothing listens while it is up, so the microphone prompt comes after it.
@@ -154,6 +170,7 @@ final class AppModel {
 
     /// Starts the chosen source. The microphone asks for permission first.
     func start() {
+        tempoSwapBase = nil
         switch settings.source {
         case .microphone:
             Task {

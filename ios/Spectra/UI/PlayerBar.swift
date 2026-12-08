@@ -28,6 +28,7 @@ struct PlayerBar: View {
                 }
             }
             Spacer(minLength: 8)
+            TempoBadge(compact: placement == .inline)
             // Freezes the picture while the sound carries on — Android's pause.
             Button(model.frozen ? "Unfreeze picture" : "Freeze picture",
                    systemImage: model.frozen ? "snowflake.circle.fill" : "snowflake") { model.toggleFreeze() }
