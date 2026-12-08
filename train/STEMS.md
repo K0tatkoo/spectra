@@ -2412,6 +2412,109 @@ changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
   app, synth staying at V11's level (In The Cold after the drop), the new check,
   and the owner's ear on the V11-vs-v12 page.
 
+**Surge XT parts (prototype, 2026-12-08).** The owner asked whether a free
+studio such as GarageBand could make realistic, musically related synth sounds
+for training. GarageBand cannot be scripted, and the Apple Loops licence
+forbids repackaging loops as samples. So this tries Surge XT, an open-source
+synth, played from Python through Spotify's pedalboard: the same note lists
+as procsynth (its `*_notes`, or a vocal's melody from `melody.sung_notes`), on
+the factory patches sound designers made (`ownstems/surge_parts.py`,
+`render_part` returns what `procsynth.render_part` does). **The mixer does
+not use it yet:** wiring it in is the owner's call.
+- *Installed on the desktop (the owner's OK, 2026-12-08):* Surge XT 1.3.4, the
+  portable zip from the project's GitHub releases (301.8 MB, unzipped to
+  `C:\surge-xt`; nothing installed system-wide, and Surge wrote nothing to
+  Documents or AppData), and pedalboard 0.9.26 in the training venv.
+  pedalboard loads the plugin only through the DLL inside the bundle
+  (`...\Surge XT.vst3\Contents\x86_64-win\Surge XT.vst3`); the bundle folder
+  fails its scan.
+- *Licences:*
+  - Surge XT is GPL-3.0. Its FAQ says that sounds made with it, from the
+    factory presets too, are the maker's to use and sell. GPL-3.0 §2 covers a
+    program's output only when the output itself holds the program.
+  - Only `patches_factory` is used. The 37 third-party banks
+    (`patches_3rdparty`, about 2,800 patches) carry no licence of their own,
+    and the FAQ names factory presets only, so they are left out as unclear.
+  - No factory patch uses the convolution reverb, so no third-party impulse
+    responses are involved (of those, only Voxengo's state a licence, which
+    allows commercial use).
+  - pedalboard is GPL-3.0 too. It is a training tool and never ships in the
+    app; its effects are algorithms, not recordings.
+- *How it plays a part:*
+  - A patch's `.fxp` data is exactly Surge's plugin state, so it is wrapped
+    as a `.vstpreset` and set as `preset_data`.
+  - A random patch of the kind is drawn: lead (Leads), pluck (Plucks), pad
+    (Pads), poly (Polysynths), and supersaw (any of those with five or more
+    unison voices on an oscillator). Mono patches are only drawn for lines.
+  - The notes are moved to the kind's register, as procsynth does.
+  - A random pedalboard chain follows, at the song's tempo. Leads and
+    supersaws get "anthem" (a long hall and compression) 30 % of the time and
+    "raw" (driven, band-limited) 20 %; otherwise drive, chorus, a synced
+    delay, compression and reverb are each drawn on their own.
+  - Before each part a silent patch plays the part's first note, because
+    Surge keeps the last pitch for a glide even across patch loads.
+  - Surge hears no host tempo from pedalboard, so a patch's own synced delays
+    and LFOs run at 120 BPM.
+- *What is left out:*
+  - The Keys and Chords folders (pianos, organs and electric pianos; one key
+    playing a whole chord).
+  - 37 patches named for another lane's sound: piano, organ, guitar, banjo,
+    violin, oboe, shehnai, strings, choirs and other voices, formant and
+    talkbox leads, and one bass line. "Keys are synth" and "vowels are synth"
+    were v8's mistakes. This goes by name only, so a listen through the rest
+    may find more.
+  - That leaves 374 patches: 120 leads, 102 plucks, 55 pads, 97 poly, and 90
+    of those also count as supersaw (`ownstems/surge_patches.json`, built by
+    `--check`).
+- *The same seed, the same part?*
+  - Everything this code draws (patch, notes, register, velocities, effects,
+    gains) comes from the seed.
+  - Surge draws its oscillators' start phases, its drift and its free-running
+    LFOs' phases from its own random generator, seeded anew in every process.
+    So by default the same seed gives the same sound, not the same samples.
+    Over 20 parts rendered twice, the spectra were 0.62 dB apart and the
+    loudness curves correlated 0.92.
+  - `exact=True` edits each patch as it loads (oscillators restart on every
+    note, drift 0, LFOs restart with the note) and uses only the 297 patches
+    that then repeat within 40 dB on `--check`'s phrase, whatever played
+    before. Over 20 parts the two renders were 88 dB apart (median), but one
+    was only 28 dB: the check's 4 s phrase does not exercise every patch.
+  - `exact` costs sound, though. Unison voices that restart together start
+    each note with a click and a sweep: the onset peak doubles on some
+    supersaws, and some wide patches go mono (Hugeness's left-right
+    correlation went from 0.67 to 0.99). So `exact` is for tests, and the
+    held-out sets need none of it: they are built once and kept
+    (`vlead.pt`, the held-out set).
+- *Speed and memory* (`--bench 80`, one process, Ryzen 9 7900X):
+  - An 8 s part takes 0.18 s on average (median 0.16, p95 0.40, max 0.54).
+  - A worker's first part costs 14 s: 7 s to load the plugin and 7 s for
+    Surge's first patch.
+  - A worker holds about 0.3 GB more (commit 359 MB, peak 387, against 69 MB
+    before Surge loads).
+  - The v12 mixer takes 0.62 s an example, and batch 4 at 0.95 s a step needs
+    about 4.2 examples a second. Six workers make 9.7 a second now and about
+    7.5 with one Surge part in every example.
+- *Listening:* nine parts, 8 s each with 1 s gaps, in
+  `train/listen-surge/surge-examples.m4a` (not in git; sent to the owner):
+  - two leads, two supersaws, a pluck and a pad, on generated music at
+    149–155 BPM with every bar playing;
+  - then three leads doubling held-out vocals (a VocalSet singer, a
+    LibriTTS-R speaker, a ccMixter a cappella), the vocal 3 dB over the lead.
+  - `--demo OUT --root D:\stems-clean` renders them again.
+- *Seen in passing:* `melody.sung_notes` took a LibriTTS-R clip (librittsr
+  8630, read speech) as a melody, so v12's `vocal_lead` will now and then
+  put a lead on speech.
+- *Tests:* `tests/test_surge_parts.py` covers what needs no plugin: the
+  `.fxp` and `.vstpreset` formats, the patch edits, the MIDI (glides,
+  re-struck keys) and the patch list.
+- *Next, if the owner's ear says these sound like real synths:* make it a
+  share of the generated synth parts and of v12's vocal leads in the run
+  after v12, beside procsynth rather than instead of it. procsynth keeps the
+  growls, screeches, formant leads and FX, and patches without end. Surge's
+  374 patches are a fixed set, so randomising a few of their settings
+  (cutoff, detune, unison) would be the next step if the model learns the
+  patches themselves.
+
 For scale: the desktop's RTX 4060 Ti would be very roughly 50–100× faster, so
 a week on the server is a first model that shows what the data can do, not
 the finished one. The same script runs on CUDA unchanged when the desktop is
