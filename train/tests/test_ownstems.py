@@ -222,10 +222,13 @@ def test_band_limited_example_has_no_top_end_and_still_sums(tmp_path):
 def test_drums_can_lose_their_top_end_on_their_own(tmp_path):
     cfg = MixConfig(seconds=2.0, generated_song=0.0, band_limit=0.0, band_limit_hz=(12000.0, 12000.0),
                     stem_band_limit={"drums": 1.0}, bright={}, stem_reverb={}, absent={s: 0.0 for s in STEMS})
-    mixer = Mixer(_tone_library(tmp_path), cfg)
-    ex = mixer.example(np.random.default_rng(4))
-    assert _share_above(ex.stems[STEMS.index("drums")], 13500) < 1e-4
-    assert _share_above(ex.stems[STEMS.index("synth")], 13500) > 1e-3  # a square wave keeps its overtones
+    mixer = Mixer(_tone_library(tmp_path), cfg, generators=False)  # the synth is the library's square wave
+    for seed in range(6):
+        ex = mixer.example(np.random.default_rng(seed))
+        # Above 15 kHz: lowpass_sos may draw an order-6 filter with a deep stop band, only ~16 dB down at 13.5 kHz
+        # (white noise keeps up to 6e-4 of its energy above it), but no draw leaves it over 1e-5 above 15 kHz.
+        assert _share_above(ex.stems[STEMS.index("drums")], 15000) < 1e-4
+        assert _share_above(ex.stems[STEMS.index("synth")], 13500) > 1e-3  # a square wave keeps its overtones
 
 
 def test_brighten_gives_a_dark_part_a_top_end():
@@ -270,10 +273,15 @@ def test_a_drums_sub_is_bass_from_the_hit(tmp_path):
         assert np.max(np.abs(on.mix - off.mix)) < 1e-6
         assert np.max(np.abs(on.stems.sum(axis=0) - on.mix)) < 1e-6
         f = np.fft.rfftfreq(on.stems.shape[-1], 1 / RATE)
-        spec = lambda x: np.abs(np.fft.rfft(x.mean(0))) ** 2  # noqa: E731
+        # Windowed: a clip cut mid-kick leaks across the band in a plain FFT, more with its sub than without.
+        spec = lambda x: np.abs(np.fft.rfft(x.mean(0) * np.hanning(x.shape[-1]))) ** 2  # noqa: E731
         low = f < 80
         assert spec(on.stems[d])[low].sum() < 0.01 * spec(off.stems[d])[low].sum()
-        assert spec(on.stems[b])[low].sum() > spec(off.stems[b])[low].sum()
+        # What the drums lose, the bass gains, sample for sample. (Not "the bass lane's low end grows": the kick's
+        # sub can partly cancel a bass note it is out of phase with, as seed 0 here does.)
+        moved = on.stems[b].astype(np.float64) - off.stems[b]
+        assert np.max(np.abs(moved - (off.stems[d].astype(np.float64) - on.stems[d]))) < 1e-6
+        assert spec(moved)[low].sum() > 0.8 * spec(off.stems[d])[low].sum()
         hi = (f > 1000) & (f < 8000)  # the click stays drums
         assert spec(on.stems[d])[hi].sum() > 0.95 * spec(off.stems[d])[hi].sum()
 
