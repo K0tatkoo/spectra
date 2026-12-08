@@ -1,0 +1,90 @@
+{
+ "arrays": {
+  "bandCentres": {
+   "count": 43,
+   "offset": 2164900,
+   "type": "f64"
+  },
+  "curveBpm": {
+   "count": 17,
+   "offset": 2174796,
+   "type": "f64"
+  },
+  "curveConfidence": {
+   "count": 17,
+   "offset": 2174932,
+   "type": "f64"
+  },
+  "curveSeconds": {
+   "count": 17,
+   "offset": 2174660,
+   "type": "f64"
+  },
+  "input": {
+   "count": 529200,
+   "offset": 0,
+   "type": "f32"
+  },
+  "liveActivity": {
+   "count": 40,
+   "offset": 2166524,
+   "type": "f64"
+  },
+  "liveBeats": {
+   "count": 40,
+   "offset": 2174340,
+   "type": "f64"
+  },
+  "liveBpm": {
+   "count": 40,
+   "offset": 2165564,
+   "type": "f64"
+  },
+  "liveConfidence": {
+   "count": 40,
+   "offset": 2166204,
+   "type": "f64"
+  },
+  "liveOther": {
+   "count": 40,
+   "offset": 2165884,
+   "type": "f64"
+  },
+  "liveSeconds": {
+   "count": 40,
+   "offset": 2165244,
+   "type": "f64"
+  },
+  "liveSteady": {
+   "count": 40,
+   "offset": 2166844,
+   "type": "i32"
+  },
+  "liveTempogram": {
+   "count": 917,
+   "offset": 2167004,
+   "type": "f64"
+  },
+  "onsets": {
+   "count": 12025,
+   "offset": 2116800,
+   "type": "f32"
+  },
+  "songBeats": {
+   "count": 61,
+   "offset": 2175068,
+   "type": "f64"
+  }
+ },
+ "meta": {
+  "bandCount": 43,
+  "block": 1000,
+  "fftSize": 1024,
+  "hop": 220,
+  "sampleRate": 22050,
+  "songActivity": 0.06538994610309601,
+  "songBpm": 174.15410212806694,
+  "songConfidence": 0.21946564012062514,
+  "songOther": 87.03014387833151
+ }
+}
