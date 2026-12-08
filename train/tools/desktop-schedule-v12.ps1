@@ -1,12 +1,15 @@
 # Registers the task "Spectra stems v12" (train/STEMS.md, "v12"): tools/desktop-run-v12.cmd, copied to
 # D:\stems-clean\run-v12.cmd, at -At (the owner's start time), then every 30 min for 3 days, and at boot (2 min
-# delay). The script itself refuses a second trainer, skips finished phases and stops once v12.log says "all done".
+# delay, from -At on). The script itself refuses a second trainer, skips finished phases and stops once v12.log
+# says "all done".
 param([Parameter(Mandatory = $true)][datetime]$At)
 Copy-Item D:\stems-clean\spectra\train\tools\desktop-run-v12.cmd D:\stems-clean\run-v12.cmd -Force
 $a = New-ScheduledTaskAction -Execute cmd.exe -Argument '/c D:\stems-clean\run-v12.cmd' -WorkingDirectory 'D:\stems-clean'
 $once = New-ScheduledTaskTrigger -Once -At $At -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3)
 $boot = New-ScheduledTaskTrigger -AtStartup
 $boot.Delay = 'PT2M'
+# Not before -At: a restart earlier in the evening must not start the run while the owner uses the PC.
+$boot.StartBoundary = $At.ToString('s')
 $p = New-ScheduledTaskPrincipal -UserId Kotatko -LogonType S4U -RunLevel Limited
 $s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Days 3) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew -Priority 7 -StartWhenAvailable
 try {

@@ -2401,7 +2401,8 @@ changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
   it at the start: vocals 6.81 dB, synth 6.85, against 8.79 and 7.75 on the ordinary held-out set: a voice and a lead on the same notes cost V11 2 dB on vocals.
 - *Smoke run* (200 steps, small checks): 0.90 s a step and no wait for data after the first 25 steps, no step skipped, the guard loss 0.02-0.15. In 200 steps nothing moved more than 0.06 dB (vlead vocals 6.85, synth 6.91; held-out mean 9.21; real songs 4.20), as expected.
 - *The run* (`tools/desktop-run-v12.cmd`, the task "Spectra stems v12" from
-  `tools/desktop-schedule-v12.ps1 -At <time>`): 30,000 steps at 1e-4 from
+  `tools/desktop-schedule-v12.ps1 -At <time>`; the owner chose 2026-12-09
+  00:00, and the boot trigger is active only from then): 30,000 steps at 1e-4 from
   `C:\stems-runs\v11f\best.pt` (~8 h), then renders of the 24 songs (final
   and best), a page app / V11 / v12 final, a page V11 vs v12 final, the
   measurements against V11 (flips a minute and the vocals' share in
