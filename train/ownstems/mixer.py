@@ -177,7 +177,7 @@ class MixConfig:
     # v12 (train/STEMS.md, "v12"): the chance a catalog example whose vocal sings a clear melody takes for its
     # synth a generated lead on that melody (Mixer._vocal_lead, ownstems/melody.py), and then the chance the
     # lead answers the phrases in the gaps instead of doubling them. Hardstyle leads play the vocal's hook;
-    # until now every synth in training played its own tune at its own tempo.
+    # until now every synth in training played its own tune at its own tempo. Never on read speech (is_speech).
     vocal_lead: float = 0.0
     vocal_lead_answer: float = 0.35
 
@@ -411,6 +411,11 @@ BRASS = re.compile(r"trumpet|trombone|brass|cornet|flugel|horn", re.I)
 
 def is_horn(c: Clip) -> bool:
     return bool(HORN.search(" ".join(map(str, c.tags)) + " " + c.artifact))
+
+
+def is_speech(c: Clip) -> bool:
+    """Read speech (LibriTTS-R, tagged "speech") or a VocalSet spoken excerpt: words, not a sung line."""
+    return any(str(t) == "speech" or str(t).endswith("/spoken") for t in c.tags)
 
 
 def harmon_mute(x: np.ndarray, rng) -> np.ndarray:
@@ -706,7 +711,10 @@ class Mixer:
                     info["horn"] = True
                     stems[i] = self._colour(x, stem, rng, cfg.stem_gain_db[stem])
                     continue
-            if stem == "synth" and vocal is not None and self.generators and rng.random() < cfg.vocal_lead:
+            # Never on read speech: melody.sung_notes takes about one LibriTTS-R window in six for a line
+            # (train/STEMS.md, "v12"). Tested after the draw, so every other example draws as it did.
+            if stem == "synth" and vocal is not None and self.generators and rng.random() < cfg.vocal_lead \
+                    and not info.get("speech"):
                 x = self._vocal_lead(vocal, rng, n, info)
                 if x is not None:  # else the line sings no clear melody: an ordinary synth draw
                     stems[i] = self._colour(x, stem, rng, cfg.stem_gain_db[stem])
@@ -812,6 +820,8 @@ class Mixer:
         if stem == "other" and rng.random() < self.cfg.horn_mute \
                 and BRASS.search(" ".join(map(str, clip.tags)) + " " + clip.artifact):
             x = harmon_mute(x, rng)
+        if stem == "vocals" and is_speech(clip):  # no lead on its "melody" (v12, Mixer._example)
+            info["speech"] = True
         used.add(f"{clip.source}:{clip.group}")
         info["clips"].setdefault(stem, []).append(f"{clip.artifact}{'#' + clip.member if clip.member else ''}")
         return x

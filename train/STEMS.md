@@ -2411,6 +2411,27 @@ changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
 - *Decide by:* One Chance's flips and vocal share, the vocal band against the
   app, synth staying at V11's level (In The Cold after the drop), the new check,
   and the owner's ear on the V11-vs-v12 page.
+- *Leads on read speech (found 2026-12-08, after v12 was set up).*
+  `sung_notes` takes some read speech for a line. On 8 s windows drawn as
+  v12 draws them (600 per source and split), it passes 19 % of LibriTTS-R
+  (12 % held out) against 67 % of VocalSet and 45 % of ccMixter. In 1,000 v12
+  training examples, 37 of 392 leads (9 %) doubled a LibriTTS-R speaker.
+  The held-out check is worse: `training.vocallead_set` builds its mixer
+  without the run's `--vocal-weights`, so speech is 86 % of the vocals it is
+  offered, and 11 of its 24 examples (seed 780) put the lead on speech.
+  - No audio test parts them cleanly: the best one, a note of 0.25 s or
+    longer, still keeps 70 % of the speech that passes and drops 4 % of the
+    singing.
+  - So the mixer goes by the tag instead. `mixer.is_speech` matches
+    LibriTTS-R's "speech" and VocalSet's spoken excerpts, and no lead goes on
+    such a vocal. The test comes after the lead's draw, so every other example
+    draws exactly as before.
+  - ccMixter uploads tagged spoken word stay with `sung_notes`. They mostly
+    sing: 23 % pass, against 50 % for the other ccMixter uploads.
+  - With the fix, the check set holds 10 VocalSet and 14 ccMixter lines, and
+    leads are 9 % rarer (`vocal_lead` 0.66 would keep their number).
+  - Tests: `tests/test_melody.py`. The copy v12 runs from in `D:\stems-clean`
+    does not have the fix; whether it gets it before 00:00 is the owner's call.
 
 **Surge XT parts (prototype, 2026-12-08).** The owner asked whether a free
 studio such as GarageBand could make realistic, musically related synth sounds
@@ -2503,7 +2524,7 @@ not use it yet:** wiring it in is the owner's call.
   - `--demo OUT --root D:\stems-clean` renders them again.
 - *Seen in passing:* `melody.sung_notes` took a LibriTTS-R clip (librittsr
   8630, read speech) as a melody, so v12's `vocal_lead` will now and then
-  put a lead on speech.
+  put a lead on speech. Measured and fixed: see v12, "Leads on read speech".
 - *Tests:* `tests/test_surge_parts.py` covers what needs no plugin: the
   `.fxp` and `.vstpreset` formats, the patch edits, the MIDI (glides,
   re-struck keys) and the patch list.

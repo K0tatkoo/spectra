@@ -9,7 +9,8 @@ minute (the app 10).
 
 - `track`: YIN pitch (de Cheveigné & Kawahara 2002) every 10 ms at 16 kHz, 70-1000 Hz, with a voiced flag.
 - `sung_notes`: the line as notes: the singer's own tuning taken out, rounded to semitones, runs of one pitch
-  at least 80 ms long, or nothing when the line is not a melody (rap, speech, chops, a layered choir).
+  at least 80 ms long, or nothing when the line is not a melody (rap, speech, chops, a layered choir). Read speech
+  still passes about one 8 s window in six (LibriTTS-R, 2026-12-08), so the mixer never offers it (mixer.is_speech).
 - `answer_notes`: call and response: the end of each phrase played again in the gap after it.
 """
 

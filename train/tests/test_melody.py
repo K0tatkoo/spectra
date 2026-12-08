@@ -1,8 +1,13 @@
 """v12's leads on the vocal's melody (ownstems/melody.py, procsynth.render_part's notes), on made-up sung lines."""
 
 import numpy as np
+import pytest
+import soundfile as sf
 
-from ownstems import melody
+from ownstems import STEMS, melody
+from ownstems.audio import Library
+from ownstems.ledger import Catalog, Clip, Ledger
+from ownstems.mixer import MixConfig, Mixer
 from synthsplit import procsynth
 
 R = 44100
@@ -74,3 +79,35 @@ def test_a_lead_plays_the_line_in_its_register():
         assert x.shape == (2, len(line)) and np.isfinite(x).all()
         same += {n.midi % 12 for n in melody.sung_notes(x)} == {n.midi % 12 for n in sung}
     assert same >= 3
+
+
+def _one_vocal(root, tags) -> Library:
+    """A catalog whose only clip is a vocal singing LINE clearly, tagged `tags`."""
+    x = (sing(LINE) * 0.3).astype(np.float32)
+    p = root / "sources" / "sung" / "line.wav"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    sf.write(p, x, R)
+    led = Ledger(root)
+    a = led.make(id="sung/line", path=p, source="sung", licence="CC0-1.0", licence_url="https://example.org/cc0",
+                 credit="", origin="https://example.org")
+    led.write_source("sung", [a])
+    Catalog(root, led).write_source("sung", [Clip(artifact=a.id, stem="vocals", source="sung", split="train",
+                                                  group="line", seconds=len(x) / R, rate=R, channels=1, tags=tags)])
+    return Library(root)
+
+
+@pytest.mark.parametrize("tags, leads", [
+    (["singing"], True),
+    (["spoken_word"], True),  # a ccMixter upload tagged spoken word: sung_notes judges its line
+    (["speech", "train-clean-100"], False),  # LibriTTS-R
+    (["path:data_by_singer/female1/excerpts/spoken"], False),  # VocalSet's spoken excerpts
+])
+def test_no_lead_on_read_speech(tmp_path, tags, leads):
+    """sung_notes takes about one LibriTTS-R window in six for a line (train/STEMS.md, "v12"), so the mixer never
+    offers it a speech clip: here the same clearly sung line gets a lead only when it is not tagged as speech."""
+    cfg = MixConfig(seconds=6.0, vocal_lead=1.0, generated_song=0.0, real_song=0.0, gen_growl=0.0, gen_synth=0.0,
+                    vocal_chops=0.0, edm_vocals=0.0, absent={s: 0.0 for s in STEMS})
+    mixer = Mixer(_one_vocal(tmp_path, tags), cfg)
+    rng = np.random.default_rng(4)
+    got = [bool(mixer.example(rng).info.get("vocal_lead")) for _ in range(3)]
+    assert all(got) if leads else not any(got)
