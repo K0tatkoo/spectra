@@ -2430,8 +2430,10 @@ changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
     sing: 23 % pass, against 50 % for the other ccMixter uploads.
   - With the fix, the check set holds 10 VocalSet and 14 ccMixter lines, and
     leads are 9 % rarer (`vocal_lead` 0.66 would keep their number).
-  - Tests: `tests/test_melody.py`. The copy v12 runs from in `D:\stems-clean`
-    does not have the fix; whether it gets it before 00:00 is the owner's call.
+  - Tests: `tests/test_melody.py`. **v12 runs with the fix** (the owner's
+    yes, 2026-12-08 16:00): `mixer.py` and `melody.py` were copied into
+    `D:\stems-clean` before the start. Its check set, rebuilt from that copy,
+    is the 10 + 14 lines above, and 0 of 33 training leads were on speech.
 
 **Surge XT parts (prototype, 2026-12-08).** The owner asked whether a free
 studio such as GarageBand could make realistic, musically related synth sounds
