@@ -126,7 +126,8 @@ final class AppModel {
     private static let welcomeKey = "welcome.v1.done"
 
     init() {
-        var s = SettingsStore().load()
+        let disk = SettingsStore()
+        var s = disk.load()
         #if DEBUG || targetEnvironment(simulator)
         // Screenshots on every screen size without tapping, e.g.
         // SIMCTL_CHILD_SPECTRA_PAGE=STEREO SIMCTL_CHILD_SPECTRA_SOURCE=FILE xcrun simctl launch <udid> com.n3d.spectra
@@ -134,8 +135,16 @@ final class AppModel {
         if let page = env["SPECTRA_PAGE"].flatMap(VizPage.init(rawValue:)) { s.page = page }
         if let source = env["SPECTRA_SOURCE"].flatMap(SourceKind.init(rawValue:)) { s.source = source }
         #endif
+        let welcome = !UserDefaults.standard.bool(forKey: Self.welcomeKey)
+        // A fresh install starts in Simple settings; the tour asks whether to switch. Saved at once, so a tour
+        // left halfway (the app closed) still opens in Simple. An install from before the modes has stored
+        // settings and keeps Advanced.
+        if welcome && !disk.hasStored {
+            s.settingsMode = .simple
+            disk.save(s)
+        }
         settings = s
-        showWelcome = !UserDefaults.standard.bool(forKey: Self.welcomeKey)
+        showWelcome = welcome
         #if DEBUG || targetEnvironment(simulator)
         if env["SPECTRA_PAGE"] != nil { showWelcome = false }
         #endif

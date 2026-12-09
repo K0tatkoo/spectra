@@ -38,6 +38,19 @@ Signal maths only, no model: the method and its measurements are in
 `tools/tempo/README.md` (GiantSteps 95 %, GTZAN 92 %, Ballroom 95 % right up to
 an octave).
 
+## Settings: Simple and Advanced
+
+Settings has two modes, switched at its top. **Simple** is for people who don't
+make music: a few choices in everyday words (Detail, Movement, Compare with
+Spotify or Apple Music, Battery saver…), each of which sets the numbers
+underneath it. **Advanced** is every number, as on Android and Windows. Both
+edit the same settings: a number changed in Advanced still applies in Simple,
+where its choice reads "Custom". A fresh install starts in Simple, and the
+welcome tour asks "Do you make or mix music?"; an install from before keeps
+Advanced. The mappings are in `SpectraCore/settings/Settings.swift`
+(`SimpleDetail`, `SimpleMovement`, `SimpleSmoothness`, `LoudnessReference`).
+iPhone only for now.
+
 ## Build and run
 
 ```bash

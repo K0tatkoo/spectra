@@ -23,6 +23,9 @@ struct SettingsStore {
         return settings
     }
 
+    /// Whether any settings were ever saved: false only on a fresh install.
+    var hasStored: Bool { defaults.data(forKey: key) != nil }
+
     func save(_ settings: Settings) {
         if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: key) }
     }

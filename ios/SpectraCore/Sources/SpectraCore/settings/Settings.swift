@@ -329,6 +329,145 @@ public enum ThemeMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// How much Settings shows. iOS only for now (2026-12-09). Simple offers a few choices in everyday words,
+/// each of which sets the numbers underneath it (`SimpleDetail`, `SimpleMovement`, `SimpleSmoothness`,
+/// `LoudnessReference`). Advanced shows every number. Both edit the same settings, so a number changed in
+/// Advanced still applies in Simple, where the choice it belongs to reads "Custom".
+public enum SettingsMode: String, CaseIterable, Codable, Sendable {
+    case simple = "SIMPLE", advanced = "ADVANCED"
+    public var label: String { self == .simple ? "Simple" : "Advanced" }
+}
+
+/// Simple's "Detail": the transform size, in words. More detail tells close notes apart but reacts later.
+public enum SimpleDetail: CaseIterable, Sendable {
+    case low, normal, high, highest
+
+    public var label: String {
+        switch self {
+        case .low: "Low"
+        case .normal: "Normal"
+        case .high: "High"
+        case .highest: "Highest"
+        }
+    }
+
+    public var fftSize: Int {
+        switch self {
+        case .low: 2048
+        case .normal: 4096
+        case .high: 8192
+        case .highest: 16384
+        }
+    }
+
+    public func apply(to s: inout Settings) { s.fftSize = fftSize }
+
+    /// The choice these settings are, or nil (Custom) for a size Simple doesn't offer.
+    public static func matching(_ s: Settings) -> SimpleDetail? { allCases.first { $0.fftSize == s.fftSize } }
+}
+
+/// Simple's "Movement": how fast the spectrum and the band meters rise and fall, in words.
+public enum SimpleMovement: CaseIterable, Sendable {
+    case fast, normal, smooth
+
+    public var label: String {
+        switch self {
+        case .fast: "Fast"
+        case .normal: "Normal"
+        case .smooth: "Smooth"
+        }
+    }
+
+    /// Attack and release of the spectrum, then of the band meters, in ms. Normal is the defaults; Fast is the
+    /// Live view preset's spectrum.
+    private var values: (attack: Float, release: Float, bandAttack: Float, bandRelease: Float) {
+        switch self {
+        case .fast: (5, 120, 3, 100)
+        case .normal: (20, 300, 8, 220)
+        case .smooth: (60, 900, 25, 700)
+        }
+    }
+
+    public func apply(to s: inout Settings) {
+        let v = values
+        s.attackMs = v.attack
+        s.releaseMs = v.release
+        s.bandAttackMs = v.bandAttack
+        s.bandReleaseMs = v.bandRelease
+    }
+
+    public static func matching(_ s: Settings) -> SimpleMovement? {
+        allCases.first {
+            let v = $0.values
+            return v.attack == s.attackMs && v.release == s.releaseMs && v.bandAttack == s.bandAttackMs
+                && v.bandRelease == s.bandReleaseMs
+        }
+    }
+}
+
+/// Simple's "Animation": the redraw cap, in words. The analysis runs at its own rate either way.
+public enum SimpleSmoothness: CaseIterable, Sendable {
+    case batterySaver, normal, smoothest
+
+    public var label: String {
+        switch self {
+        case .batterySaver: "Battery saver"
+        case .normal: "Normal"
+        case .smoothest: "Smoothest"
+        }
+    }
+
+    public var fps: Int {
+        switch self {
+        case .batterySaver: 30
+        case .normal: 60
+        case .smoothest: 120
+        }
+    }
+
+    public static func matching(_ s: Settings) -> SimpleSmoothness? { allCases.first { $0.fps == s.uiFps } }
+}
+
+/// Simple's "Compare loudness with": the Loudness page's target, by where the sound will be played.
+/// Spotify, YouTube and Tidal turn tracks to −14 LUFS; Apple Music (Sound Check) and Apple's podcast
+/// guidance use −16; European TV and radio (EBU R 128) −23; US TV (ATSC A/85) −24.
+public enum LoudnessReference: CaseIterable, Sendable {
+    case streaming, apple, tvEurope, tvUS
+
+    public var label: String {
+        switch self {
+        case .streaming: "Spotify, YouTube, Tidal"
+        case .apple: "Apple Music, podcasts"
+        case .tvEurope: "TV and radio, Europe"
+        case .tvUS: "TV, United States"
+        }
+    }
+
+    public var lufs: Float {
+        switch self {
+        case .streaming: -14
+        case .apple: -16
+        case .tvEurope: -23
+        case .tvUS: -24
+        }
+    }
+
+    public static func matching(_ s: Settings) -> LoudnessReference? {
+        allCases.first { $0.lufs == s.loudnessTargetLufs }
+    }
+}
+
+extension LaneHeights {
+    /// The same choice in Simple's words.
+    public var simpleLabel: String {
+        switch self {
+        case .gentle: "Easier to see"
+        case .real: "True to life"
+        case .full: "All the same height"
+        }
+    }
+}
+
 public enum BandSlope: String, CaseIterable, Codable, Sendable {
     case db12 = "DB12", db24 = "DB24", db48 = "DB48"
     public var label: String {
@@ -594,6 +733,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var page: VizPage = .spectrum
     /// In-app frame cap. ProMotion iPhones run at 120 Hz; 60 is plenty and halves the draw cost.
     public var uiFps: Int = 60
+    /// How much Settings shows (`SettingsMode`). An install from before 2026-12-09 has no stored value and
+    /// opens in Advanced, as it always did. A fresh install starts in Simple, and the welcome tour asks.
+    /// iOS only.
+    public var settingsMode: SettingsMode = .advanced
 
     public init() {}
 

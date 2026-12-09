@@ -2,9 +2,10 @@ import SwiftUI
 import SpectraCore
 
 /// The tour a fresh install opens on: what Spectra is, what is in each tab,
-/// where the sound comes from, the handful of controls worth knowing, and what
-/// happens to the audio. Five pages, swiped or stepped through with Continue;
-/// Settings › About › Welcome tour shows it again.
+/// where the sound comes from, the handful of controls worth knowing, whether
+/// Settings should be Simple or Advanced, and what happens to the audio. Six
+/// pages, swiped or stepped through with Continue; Settings › About › Welcome
+/// tour shows it again.
 ///
 /// It asks for nothing itself. The microphone prompt is iOS's own, and comes
 /// when Spectra first listens — after the tour, never under it.
@@ -99,7 +100,7 @@ struct WelcomeView: View {
 // MARK: - the pages
 
 private enum WelcomePage: Int, CaseIterable, Identifiable {
-    case hello, tabs, input, tips, privacy
+    case hello, tabs, input, tips, mode, privacy
 
     var id: Int { rawValue }
 }
@@ -129,6 +130,10 @@ private struct WelcomePageView: View {
                     }
                     .padding(.top, 28)
                 }
+                if page == .mode {
+                    ModeCards()
+                        .padding(.top, 28)
+                }
             }
             .frame(maxWidth: 520)
             .padding(.horizontal, 28)
@@ -157,6 +162,7 @@ private struct WelcomePageView: View {
         case .tabs: TabBarReplica(animating: current)
         case .input: PlayerBarReplica(animating: current)
         case .tips: SymbolTile(symbol: "slider.horizontal.3", bounce: current)
+        case .mode: SymbolTile(symbol: "person.fill.questionmark", bounce: current)
         case .privacy: SymbolTile(symbol: "lock.shield.fill", bounce: current)
         }
     }
@@ -167,6 +173,7 @@ private struct WelcomePageView: View {
         case .tabs: "Four tabs, eight views"
         case .input: "Choose what to listen to"
         case .tips: "Make it yours"
+        case .mode: "Do you make or mix music?"
         case .privacy: "Private by design"
         }
     }
@@ -182,6 +189,9 @@ private struct WelcomePageView: View {
             "The bar above the tabs is the input: tap it to switch. The snowflake freezes the picture."
         case .tips:
             "Spectra starts out with sensible settings, and every one of them can be changed."
+        case .mode:
+            "Settings can show a few choices in everyday words, or every number Spectra uses. "
+                + "You can switch at the top of Settings any time."
         case .privacy:
             "Spectra analyses sound the moment it arrives, keeps none of it, and never sends anything anywhere."
         }
@@ -189,7 +199,7 @@ private struct WelcomePageView: View {
 
     private var rows: [Feature] {
         switch page {
-        case .hello:
+        case .hello, .mode:
             []
         case .tabs:
             [
@@ -214,7 +224,7 @@ private struct WelcomePageView: View {
         case .tips:
             [
                 Feature(symbol: "gearshape", title: "Settings",
-                        text: "FFT size, window, range, colours and bands, behind the gear at the top left."),
+                        text: "Looks, colours and how it moves, behind the gear at the top left."),
                 Feature(symbol: "hand.tap", title: "Double-tap to reset",
                         text: "Double-tap a slider's name to put it back to its default."),
                 Feature(symbol: "arrow.counterclockwise", title: "Start fresh",
@@ -232,6 +242,56 @@ private struct WelcomePageView: View {
                         text: "The neural network runs on your \(UIDevice.current.model)'s own chip."),
             ]
         }
+    }
+}
+
+/// The two answers to "Do you make or mix music?", as cards: tapping one sets Settings' mode at once, so the
+/// tour replayed from Settings shows, and changes, the mode in use.
+private struct ModeCards: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 12) {
+            card(.simple, symbol: "headphones", title: "No, I just listen",
+                 text: "Simple settings: how it looks, its colours and how it moves, in everyday words.")
+            card(.advanced, symbol: "slider.vertical.3", title: "Yes, I make or mix music",
+                 text: "Advanced settings: the transform, window, meter speeds, bands, true peak and every range.")
+        }
+    }
+
+    private func card(_ mode: SettingsMode, symbol: String, title: String, text: String) -> some View {
+        let on = model.settings.settingsMode == mode
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return Button {
+            withAnimation(.smooth) { model.settings.settingsMode = mode }
+        } label: {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.title2)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tint)
+                    .frame(width: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.headline)
+                    Text(text)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .padding(16)
+            .background(shape.fill(.secondary.opacity(on ? 0.16 : 0.07)))
+            .overlay(shape.strokeBorder(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 2))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
