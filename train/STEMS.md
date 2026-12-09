@@ -2529,6 +2529,27 @@ quarter of the reading. Results are in `C:\stems-runs\v13-measure`.
   - Magnetism 3:24 (7.5 s);
   - Her Voice 5:09 (6 s, no synth at all in the app);
   - World of Madness 5:44 (6 s).
+- **The owner's ear (2026-12-09), on a page of the eight longest dips**
+  (each clip starts 3 s early; the app's vocals lane against V11's lanes):
+  - **7 of the 8 are not a voice.** The app's vocals lane holds "synth with
+    bass and everything mixed into it".
+  - The first one (I Want Your Soul 1:06) is both: some voices, split with
+    synth and the rest.
+  - That includes Magnetism 3:36, the most clearly pitched of the eight
+    (YIN 0.36, 80 % of frames pitched). A clean pitch in the app's vocals
+    lane is often a lead the app's synth splitter left there.
+  - So at these moments the app is wrong and V11 is right to put the sound
+    in synth.
+  - The app's vocals lane is StemgenRT's vocals minus what the hs-last
+    splitter pulls out. In hardstyle, the leads StemgenRT leaves in its
+    vocals often stay there.
+- **What this means.** "Vocals > 6 dB under the app" (35 %), and the 37 %
+  vs 50 % share of the vocal band that v12 was aimed at, measure the app's
+  mistakes as much as ours. v12 chased a yardstick, not a problem anyone
+  heard. Every "against the app" vocal figure in this file has the same
+  weakness, and no figure for the vocals' share against the app should set
+  a target again. The next vocal target has to come from the ear on V11
+  itself.
 
 **Surge XT parts (prototype, 2026-12-08).** The owner asked whether a free
 studio such as GarageBand could make realistic, musically related synth sounds
