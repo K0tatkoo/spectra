@@ -2435,6 +2435,101 @@ changes 17.5 times a minute (the app 10). Where the synth dims, "other" takes
     `D:\stems-clean` before the start. Its check set, rebuilt from that copy,
     is the 10 + 14 lines above, and 0 of 33 training leads were on speech.
 
+**v12 result (2026-12-09): it learned the new check, not the owner's songs.**
+Training finished at 30,000 steps. Two restarts cost about 40 minutes: a
+blue screen at 06:29 blamed on an anti-cheat driver, then a Windows Update
+restart at 07:45. It resumed from its checkpoint both times. Against V11:
+- The new check moved: vocals 5.72 → 6.16 dB, synth 4.31 → 4.86. The check
+  set without speech is harder than the one quoted above.
+- The rest barely moved:
+  - held-out mean 7.67 → 7.76;
+  - real songs 5.09 → 5.13;
+  - MUSDB18-HQ 2.45 dB, 5.88 under our kick convention (V11: 2.32 / 5.78).
+- The owner's 15 hardstyle songs did not move:
+  - Vocals are > 6 dB under the app's in 35.4 % of the frames where the
+    app's vocals play (V11 35.7 %), and 67 % of that band is still in synth.
+  - The vocals' share of 0.5-2 kHz fell from 22 % to 19 %, and their median
+    level from -11.5 to -12.2 dB against the mix.
+  - In One Chance's verse (0:30-0:40), vocal moves to other: the vocals'
+    share goes from 47-55 % to 36-39 %.
+  - Synth and other swap a little less often (7.7 → 7.0 a minute).
+  - Hats in the drum lane rose from 46 % to 50 %, although the made-up
+    hat check got worse (7 → 16).
+- Verdict: a wash. V11 stays in the app.
+
+**Before v13: what the vocal dips are (2026-12-09).** v12 rested on a
+reading, "the vocal is lost where a lead plays its notes", that was never
+measured on the songs. So `tools/vocal_dips_why.py` takes `lane_dips.py`'s
+dip frames (V11 against the app's lanes, the 15 hardstyle songs) and compares
+them with the frames without a dip, reading off the app's own lanes. For
+each reading it gives the AUC (the chance a dip frame reads higher than a
+frame without a dip; 0.5 = no link, averaged per song) and our dip rate per
+quarter of the reading. Results are in `C:\stems-runs\v13-measure`.
+- *The readings first, on stems we know* (v12's vlead set, 24 examples):
+  - Pitch movement: a sung vocal moves a median 5.6 cents per 10 ms; a
+    generated lead moves 2.3.
+  - Distance from the semitone grid: 19.9 cents for the vocal, 9.5 for
+    the lead.
+  - The doubling reading is 1.2 (log2) for a lead on the vocal's own notes,
+    against -0.2 for a lead taken from another example.
+  - So all three readings work on clean parts.
+- *Produced vocals are not clean parts.* At melody.py's voicing limit
+  (0.25), only 15 % of the app's vocal frames hold one clear pitch. In The
+  Cold's sung verse (0:10-0:25) passes at 64 %, so the tracker works; the
+  vocal lane is simply not one voice most of the time. At 0.45, the run
+  below, 42 % of the non-dip frames are pitched.
+- *A lead on the vocal's notes: no link* (AUC 0.53).
+  - The synth sits on the vocal's notes in 11 % of dip frames and 17 % of
+    the others.
+  - Our dip rate is 26 % there, and 25 % where the synth plays other notes.
+  - v12 targeted something the songs barely show.
+- *A hard-tuned vocal: no link either.*
+  - Pitch movement: AUC 0.47; dip rate 22-23 % in every quarter.
+  - Distance from the grid: AUC 0.45; dip rate 28 % in the most on-grid
+    quarter, 20 % in the least.
+  - At the strict 0.25 limit, both readings did lean toward dips (AUC 0.39
+    and 0.32), but only on 4 % of the dip frames. That is the cleanest
+    periodic sound in the vocal lane, where a synth the app filed under
+    vocals reads the same as a hard-tuned voice.
+- *What the dips do go with:*
+  - *A vocal lane that is not one voice*, the strongest link (YIN's best
+    dip, AUC 0.67). Our dip rate is 19 % where the app's vocal is one clear
+    pitch, rising to 47 % where it is least pitched.
+    - 63 % of dip frames are unpitched, against 44 % elsewhere.
+    - 22 % are pitched (42 % elsewhere) and 15 % are tails, more than
+      10 dB under their own peak (13 % elsewhere).
+    - It is not noise. Spectral flatness is the same in dips and outside
+      them (-12.1 / -11.9 dB; AUC 0.49), and tails are no more likely to
+      dip (AUC 0.48).
+    - So this sound is tonal but holds several pitches at once: stacked
+      vocals, harmonies, choirs, shouts, or chords and pads that the app
+      files as vocals.
+    - Fight For Something is the clearest case: 12 % of its dip frames are
+      pitched, against 73 % elsewhere (AUC 0.86).
+  - *A quiet vocal* (AUC 0.36): where the vocal is more than 5 dB under the
+    mix, the dip rate is 38-44 %; in the loudest quarter it is 18 %.
+  - *A dull vocal* (2-8 kHz against 0.3-2 kHz, AUC 0.40): 46 % in the
+    dullest quarter, 26 % in the brightest.
+  - *Synth over the vocal* (AUC 0.57): the dip rate rises from 28 % to
+    43 % as the app's synth gets louder than its vocal.
+  - *High notes* (above A4): 35 %, against 15-24 % lower down.
+- *What the numbers cannot settle*: whether that several-pitches sound is
+  a voice. If it is (vocal stacks, choirs, gang shouts), v13's job is
+  training vocals that are layered, sung as chords and buried under synth.
+  The catalog's choirs exist, but melody.py drops them from leads, and
+  `vocal_chain` only doubles a single take. If it is not a voice, the app is
+  wrong there and the dip figure overstates the problem. Then v13's target
+  should come from the owner's ear, not from the app's vocal share.
+- *For the ear* (the page app / V11 / v12, the app's vocals lane against
+  V11's), the longest dips:
+  - I Want Your Soul 1:06 (12 s) and 2:57 (11 s);
+  - In The Cold 2:26 (10 s, the kick section, where the app gives vocals
+    31-42 % of the band);
+  - Smash The Speakers 1:54 (10 s) and 0:22 (9 s);
+  - Magnetism 3:24 (7.5 s);
+  - Her Voice 5:09 (6 s, no synth at all in the app);
+  - World of Madness 5:44 (6 s).
+
 **Surge XT parts (prototype, 2026-12-08).** The owner asked whether a free
 studio such as GarageBand could make realistic, musically related synth sounds
 for training. GarageBand cannot be scripted, and the Apple Loops licence
