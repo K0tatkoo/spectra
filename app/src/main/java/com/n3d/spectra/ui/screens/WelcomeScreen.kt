@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +33,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -115,14 +117,21 @@ fun WelcomeScreen(mode: SettingsMode, onMode: (SettingsMode) -> Unit, onFinish: 
     }
 }
 
-private enum class WelcomePage(val title: String, val subtitle: String, val rows: List<Pair<String, String>>) {
+private enum class WelcomePage(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val rows: List<Pair<String, String>>,
+) {
     HELLO(
+        NeuIcons.Wave,
         "Welcome to Spectra",
         "See what you hear. Spectra draws sound as it happens — its frequencies, loudness, stereo image, " +
             "waveform, tempo and the parts of a song — measured properly and live, right on your phone.",
         emptyList(),
     ),
     VIEWS(
+        NeuIcons.Views,
         "Eight views, one tap apart",
         "The chips under the graph switch between them.",
         listOf(
@@ -133,6 +142,7 @@ private enum class WelcomePage(val title: String, val subtitle: String, val rows
         ),
     ),
     INPUT(
+        NeuIcons.Mic,
         "Choose what to listen to",
         "The row above Start picks the input.",
         listOf(
@@ -142,6 +152,7 @@ private enum class WelcomePage(val title: String, val subtitle: String, val rows
         ),
     ),
     TIPS(
+        NeuIcons.Tune,
         "Make it yours",
         "Spectra starts out with sensible settings, and every one of them can be changed.",
         listOf(
@@ -152,12 +163,14 @@ private enum class WelcomePage(val title: String, val subtitle: String, val rows
         ),
     ),
     MODE(
+        NeuIcons.Question,
         "Do you make or mix music?",
         "Settings can show a few choices in everyday words, or every number Spectra uses. You can switch at the " +
             "top of Settings any time.",
         emptyList(),
     ),
     PRIVACY(
+        NeuIcons.Lock,
         "Private by design",
         "Spectra analyses sound the moment it arrives, keeps none of it, and never sends it anywhere.",
         listOf(
@@ -181,11 +194,11 @@ private fun PageBody(page: WelcomePage, mode: SettingsMode, onMode: (SettingsMod
         ) {
             NeuWell(Modifier.size(84.dp), radius = Neumorph.RadiusLg) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        (page.ordinal + 1).toString(),
-                        color = palette.accent.toComposeColor(),
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.Bold,
+                    Icon(
+                        page.icon,
+                        contentDescription = null,
+                        tint = palette.accent.toComposeColor(),
+                        modifier = Modifier.size(40.dp),
                     )
                 }
             }
