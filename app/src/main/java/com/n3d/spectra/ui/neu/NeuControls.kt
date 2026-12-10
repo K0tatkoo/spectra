@@ -541,6 +541,8 @@ fun NeuChip(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A small colour dot before the label: a Stems lane's colour on its buttons. */
+    dot: Color? = null,
 ) {
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
@@ -555,13 +557,19 @@ fun NeuChip(
             .padding(horizontal = 14.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (dot != null) {
+                Box(Modifier.size(8.dp).background(dot, CircleShape))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                label,
+                color = if (selected) palette.accent.toComposeColor() else palette.textDim.toComposeColor(),
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 

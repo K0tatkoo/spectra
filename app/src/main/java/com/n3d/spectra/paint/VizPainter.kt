@@ -930,7 +930,7 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         var y = body.top
         for ((i, lane) in lanes.withIndex()) {
             val r = RectF(body.left, y, body.right, y + laneH)
-            drawScopeLane(canvas, r, lane.name, lane.trace, laneColor(lane.slot), compact)
+            drawScopeLane(canvas, r, lane.name, lane.trace, palette.stemColor(lane.slot, s.stemColors), compact)
             if (i < lanes.size - 1 && !compact) {
                 paint.reset()
                 paint.isAntiAlias = true
@@ -941,19 +941,6 @@ class VizPainter(var palette: Palette = Palette.DARK) {
             y += laneH + gap
         }
         if (footerH > 0f && info != null) drawStemsFooter(canvas, RectF(area.left, body.bottom, area.right, area.bottom), info, s)
-    }
-
-    /**
-     * Each stem its own colour, whichever lanes are showing — distinct at a
-     * glance, from the site's own tokens. Synth has no token of its own; its
-     * pink clears 4.5:1 against the page in both themes.
-     */
-    private fun laneColor(slot: Int): Int = when (Stem.entries.getOrNull(slot)) {
-        Stem.VOCALS -> palette.accent2
-        Stem.OTHER -> palette.accent
-        Stem.BASS -> palette.warn
-        Stem.SYNTH -> if (palette.isDark) SYNTH_DARK else SYNTH_LIGHT
-        else -> palette.good
     }
 
     private fun drawStemsFooter(canvas: Canvas, r: RectF, info: StemsInfo, s: Settings) {
@@ -1631,8 +1618,6 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         private const val GRATICULE_GREY = 0xFF8C9690.toInt()
 
         /** The synth lane: 6.5:1 on the dark page, 5.0:1 on the light one (4.6:1 on its deeper grey). */
-        private const val SYNTH_DARK = 0xFFFF7AC8.toInt()
-        private const val SYNTH_LIGHT = 0xFFB32A73.toInt()
 
         private val GRID_FREQS = floatArrayOf(
             20f, 30f, 50f, 100f, 200f, 300f, 500f, 1000f, 2000f, 3000f, 5000f, 10000f, 20000f,

@@ -47,6 +47,8 @@ import com.n3d.spectra.audio.FilePlayer
 import com.n3d.spectra.dsp.AnalysisFrame
 import com.n3d.spectra.dsp.PeakHold
 import com.n3d.spectra.settings.ColorMap
+import com.n3d.spectra.settings.LaneHeights
+import com.n3d.spectra.settings.StemColors
 import com.n3d.spectra.settings.OscMode
 import com.n3d.spectra.settings.Settings
 import com.n3d.spectra.settings.SourceKind
@@ -255,7 +257,26 @@ fun HomeScreen(
                 lanes = ScopeRunner.lanesFor(settings.stemSynth && AudioEngine.synthModel != null),
                 isHeld = { stem -> settings.holdsStill(stem) },
                 onToggle = { stem -> viewModel.update { it.holdingStill(stem, !it.holdsStill(stem)) } },
+                colorOf = { stem -> palette.stemColor(stem.ordinal, settings.stemColors).toComposeColor() },
             )
+            Spacer(Modifier.height(10.dp))
+            // How the lanes look, on the page: their colours, and how tall a quiet lane is drawn.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                NeuPicker(
+                    options = StemColors.entries.toList(),
+                    selected = settings.stemColors,
+                    onSelect = { v -> viewModel.update { it.copy(stemColors = v) } },
+                    labelOf = { "Colours: ${it.label}" },
+                    modifier = Modifier.weight(1f),
+                )
+                NeuPicker(
+                    options = LaneHeights.entries.toList(),
+                    selected = settings.laneHeights,
+                    onSelect = { v -> viewModel.update { it.copy(laneHeights = v) } },
+                    labelOf = { it.label },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -412,7 +433,12 @@ private fun Modifier.scrolledIntoView(): Modifier {
  * a pressed-in chip is held still, a raised one scrolls.
  */
 @Composable
-private fun StemHoldChips(lanes: List<Stem>, isHeld: (Stem) -> Boolean, onToggle: (Stem) -> Unit) {
+private fun StemHoldChips(
+    lanes: List<Stem>,
+    isHeld: (Stem) -> Boolean,
+    onToggle: (Stem) -> Unit,
+    colorOf: (Stem) -> Color,
+) {
     val palette = LocalPalette.current
     ChipRow {
         Text("Hold still", color = palette.textFaint.toComposeColor(), fontSize = 11.sp)
@@ -421,6 +447,7 @@ private fun StemHoldChips(lanes: List<Stem>, isHeld: (Stem) -> Boolean, onToggle
                 label = stem.label,
                 selected = isHeld(stem),
                 onClick = { onToggle(stem) },
+                dot = colorOf(stem),
             )
         }
     }
