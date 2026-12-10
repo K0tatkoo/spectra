@@ -1,6 +1,9 @@
 package com.n3d.spectra.audio
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -10,6 +13,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -76,6 +80,14 @@ class FileCapture(private val context: Context, private val song: FilePlayer.Son
 
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private var focus: AudioFocusRequest? = null
+
+    /** Headphones pulled out: pause rather than carry on through the speaker, as any music app does. */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) FilePlayer.pause()
+        }
+    }
+    private var noisyRegistered = false
 
     private var left = FloatArray(0)
     private var right = FloatArray(0)
@@ -151,6 +163,12 @@ class FileCapture(private val context: Context, private val song: FilePlayer.Son
         codec = dec
         track = out
         TempoHub.attachFile(context, song.uri)
+        runCatching {
+            ContextCompat.registerReceiver(
+                context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            noisyRegistered = true
+        }
         running = true
         FilePlayer.capture = this
         val pending = FilePlayer.pendingSeekMs
@@ -409,6 +427,8 @@ class FileCapture(private val context: Context, private val song: FilePlayer.Son
     override fun release() {
         running = false
         FilePlayer.detach(this)
+        if (noisyRegistered) runCatching { context.unregisterReceiver(noisy) }
+        noisyRegistered = false
         focus?.let { f -> runCatching { audioManager?.abandonAudioFocusRequest(f) } }
         focus = null
         runCatching { track?.release() }
