@@ -147,7 +147,9 @@ class AnalyzerService : Service() {
         // A service that is started and never calls startForeground is killed
         // with an ANR after five seconds. That can only happen if a notification
         // button outlives its own service, so bail out rather than crash.
-        if (!startedForeground && action != ACTION_START_MIC && action != ACTION_START_PLAYBACK) {
+        if (!startedForeground && action != ACTION_START_MIC && action != ACTION_START_PLAYBACK &&
+            action != ACTION_START_FILE
+        ) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -192,12 +194,14 @@ class AnalyzerService : Service() {
 
     /** Plays the song picked in [FilePlayer] through Spectra: a media-playback service, no permission needed. */
     private fun startFile() {
+        // Foreground first, whatever follows: a service started for the foreground that doesn't get there in
+        // time is killed with the whole app.
+        goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         val song = FilePlayer.song
         if (song == null) {
             stopEverything()
             return
         }
-        goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         releaseProjection()
         AudioEngine.start(FileCapture(this, song))
         syncOverlay(force = true)
