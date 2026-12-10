@@ -6,6 +6,178 @@ import com.n3d.spectra.dsp.nes.Nes2A03
 enum class SourceKind(val label: String) {
     MICROPHONE("Microphone"),
     DEVICE_AUDIO("Device audio"),
+    /** An audio file played through Spectra: the clean digital signal, and what SpectraGate separates ahead. */
+    FILE("Audio file"),
+}
+
+/** The model that separates a playing file on the Stems page. */
+enum class StemEngine(val label: String) {
+    /** Spectra's own model, trained on clean data; sees seconds on both sides, so files only. */
+    GATE("SpectraGateV11"),
+    /** The live model, as for the mic ([Settings.liveStemEngine]): following the sound as it plays. */
+    LIVE("The live model"),
+}
+
+/**
+ * The kind of music playing, for Spectra's own stem models (SpectraGate): the models do not know genres, so
+ * this re-routes what they separated the way that kind of music usually is. The lanes still add up to the mix.
+ */
+enum class SongStyle(val label: String) {
+    /** As the model separates it. */
+    ANY("Any music"),
+    /** Electronic music: what the model calls instruments is nearly always a synth, so most of it joins Synth. */
+    ELECTRONIC("Electronic"),
+    /** Bands and acoustic music: what the model calls synth is nearly always keys or guitars. */
+    BAND("Band & acoustic"),
+}
+
+/** The model that separates the mic and device audio, live, on the Stems page. */
+enum class LiveStemEngine(val label: String) {
+    /** Spectra's own live model (live2a, trained on clean data): five stems, synth included, 46 ms behind. */
+    GATE("SpectraGateLive2a"),
+    /** StemgenRT: four stems (the synth splitter adds the fifth), 2.9 ms behind the sound. */
+    STEMGEN("StemgenRT"),
+}
+
+/** How tall each Stems lane is drawn, against the loudest lane. */
+enum class LaneHeights(val label: String, val simpleLabel: String) {
+    /**
+     * By the square root of its loudness: a lane 20 dB under the loudest is drawn a third as tall, leftovers
+     * 40 dB under a tenth. The default: by its real loudness a guitar 20 dB under a loud 808 read as nothing.
+     */
+    GENTLE("Gentle", "Easier to see"),
+    /** By its loudness: 20 dB under the loudest lane is a tenth as tall. */
+    REAL("Real loudness", "True to life"),
+    /** Every lane full height, scaled to its own peak: a faint leftover looks as big as the kick. */
+    FULL("Full height", "All the same height");
+
+    /** The share of its full height a lane is drawn at, [dbUnderTop] (≤ 0) under the loudest lane. */
+    fun scale(dbUnderTop: Double): Float = when (this) {
+        GENTLE -> Math.pow(10.0, minOf(dbUnderTop, 0.0) / 40).toFloat()
+        REAL -> Math.pow(10.0, minOf(dbUnderTop, 0.0) / 20).toFloat()
+        FULL -> 1f
+    }
+}
+
+/** The Stems lanes' colours, one preset for all five lanes; every colour clears 4.5:1 on the page in both themes. */
+enum class StemColors(val label: String) {
+    SPECTRA("Spectra"), NEON("Neon"), STUDIO("Studio"), OCEAN("Ocean"), MONO("Mono"),
+}
+
+/**
+ * How much Settings shows. Simple offers a few choices in everyday words, each of which sets the numbers
+ * underneath it ([SimpleDetail], [SimpleMovement], [SimpleSmoothness], [LoudnessReference]). Advanced shows
+ * every number. Both edit the same settings, so a number changed in Advanced reads "Custom" in Simple.
+ */
+enum class SettingsMode(val label: String) { SIMPLE("Simple"), ADVANCED("Advanced") }
+
+/** Simple's "Detail": the transform size, in words. More detail tells close notes apart but reacts later. */
+enum class SimpleDetail(val label: String, val fftSize: Int) {
+    LOW("Low", 2048), NORMAL("Normal", 4096), HIGH("High", 8192), HIGHEST("Highest", 16384);
+
+    fun apply(s: Settings): Settings = s.copy(fftSize = fftSize)
+
+    companion object {
+        /** The choice these settings are, or null (Custom) for a size Simple doesn't offer. */
+        fun matching(s: Settings): SimpleDetail? = entries.firstOrNull { it.fftSize == s.fftSize }
+    }
+}
+
+/** Simple's "Movement": how fast the spectrum and the band meters rise and fall, in words. */
+enum class SimpleMovement(
+    val label: String,
+    val attackMs: Float,
+    val releaseMs: Float,
+    val bandAttackMs: Float,
+    val bandReleaseMs: Float,
+) {
+    /** The Live view preset's spectrum. */
+    FAST("Fast", 5f, 120f, 3f, 100f),
+    /** The defaults. */
+    NORMAL("Normal", 20f, 300f, 8f, 220f),
+    SMOOTH("Smooth", 60f, 900f, 25f, 700f);
+
+    fun apply(s: Settings): Settings =
+        s.copy(attackMs = attackMs, releaseMs = releaseMs, bandAttackMs = bandAttackMs, bandReleaseMs = bandReleaseMs)
+
+    companion object {
+        fun matching(s: Settings): SimpleMovement? = entries.firstOrNull {
+            it.attackMs == s.attackMs && it.releaseMs == s.releaseMs &&
+                it.bandAttackMs == s.bandAttackMs && it.bandReleaseMs == s.bandReleaseMs
+        }
+    }
+}
+
+/** Simple's "Animation": the redraw cap, in words. The analysis runs at its own rate either way. */
+enum class SimpleSmoothness(val label: String, val fps: Int) {
+    BATTERY_SAVER("Battery saver", 30), NORMAL("Normal", 60), SMOOTHEST("Smoothest", 120);
+
+    companion object {
+        fun matching(s: Settings): SimpleSmoothness? = entries.firstOrNull { it.fps == s.uiFps }
+    }
+}
+
+/**
+ * Simple's "Compare with": the Loudness page's target, by where the sound will be played. Spotify, YouTube and
+ * Tidal turn tracks to −14 LUFS; Apple Music (Sound Check) and Apple's podcast guidance use −16; European TV
+ * and radio (EBU R 128) −23; US TV (ATSC A/85) −24.
+ */
+enum class LoudnessReference(val label: String, val lufs: Float) {
+    STREAMING("Spotify, YouTube, Tidal", -14f),
+    APPLE("Apple Music, podcasts", -16f),
+    TV_EUROPE("TV and radio, Europe", -23f),
+    TV_US("TV, United States", -24f);
+
+    companion object {
+        fun matching(s: Settings): LoudnessReference? = entries.firstOrNull { it.lufs == s.loudnessTargetLufs }
+    }
+}
+
+/**
+ * A professional starting point for the Spectrum page: transform size, range, slope, speed and style together,
+ * the way an analyser plug-in's presets set them. Picking one sets those settings; changing any of them
+ * afterwards makes it "Custom" ([matching] returns null).
+ */
+enum class SpectrumPreset(val label: String, val short: String, val blurb: String, private val v: Values) {
+    STANDARD("Spectra default", "Default", "4096 points, full range, quick and smooth",
+        Values(4096, 4, FreqScale.LOG, 20f, 20000f, -100f, 0f, 0f, Weighting.Z, SpectrumStyle.FILLED, 20f, 300f, true)),
+    MIXING("Mixing · 4.5 dB/oct", "Mixing", "8192 points, tilted 4.5 dB/oct: a balanced mix reads about flat",
+        Values(8192, 4, FreqScale.LOG, 20f, 20000f, -90f, 0f, 4.5f, Weighting.Z, SpectrumStyle.FILLED, 30f, 600f, true)),
+    MASTERING("Mastering · slow average", "Mastering",
+        "16384 points, a 1.5 s average, tilted: the whole track's tonal balance",
+        Values(16384, 8, FreqScale.LOG, 20f, 20000f, -90f, 0f, 4.5f, Weighting.Z, SpectrumStyle.LINE, 300f, 1500f, true)),
+    LOW_END("Low end · 20–500 Hz", "Low end", "16384 points over 20–500 Hz: kick, bass and 808 tuning",
+        Values(16384, 8, FreqScale.LOG, 20f, 500f, -80f, 0f, 0f, Weighting.Z, SpectrumStyle.FILLED, 20f, 400f, true)),
+    VOCALS("Vocals · 80 Hz–16 kHz", "Vocals", "80 Hz–16 kHz, tilted 3 dB/oct: sibilance and mud",
+        Values(4096, 4, FreqScale.LOG, 80f, 16000f, -90f, 0f, 3f, Weighting.Z, SpectrumStyle.FILLED, 15f, 250f, true)),
+    LIVE("Live · fast bars", "Live", "2048 points, bars, fast fall: a stage or a room as it happens",
+        Values(2048, 4, FreqScale.LOG, 20f, 20000f, -90f, 0f, 0f, Weighting.Z, SpectrumStyle.BARS, 5f, 120f, true)),
+    RTA("RTA · pink flat", "RTA", "Bars tilted 3 dB/oct, so pink noise reads flat: speakers and rooms",
+        Values(8192, 4, FreqScale.LOG, 20f, 20000f, -80f, 0f, 3f, Weighting.Z, SpectrumStyle.BARS, 50f, 800f, false)),
+    HI_RES("Hi-res · 16k line", "Hi-res", "16384 points, 87.5 % overlap, line to −120 dB: every partial",
+        Values(16384, 8, FreqScale.LOG, 20f, 20000f, -120f, 0f, 0f, Weighting.Z, SpectrumStyle.LINE, 10f, 200f, true));
+
+    data class Values(
+        val fftSize: Int, val overlap: Int, val freqScale: FreqScale, val minHz: Float, val maxHz: Float,
+        val floorDb: Float, val ceilingDb: Float, val tiltDbPerOct: Float, val weighting: Weighting,
+        val spectrumStyle: SpectrumStyle, val attackMs: Float, val releaseMs: Float, val peakHold: Boolean,
+    )
+
+    fun apply(s: Settings): Settings = s.copy(
+        fftSize = v.fftSize, overlap = v.overlap, freqScale = v.freqScale, minHz = v.minHz, maxHz = v.maxHz,
+        floorDb = v.floorDb, ceilingDb = v.ceilingDb, tiltDbPerOct = v.tiltDbPerOct, weighting = v.weighting,
+        spectrumStyle = v.spectrumStyle, attackMs = v.attackMs, releaseMs = v.releaseMs, peakHold = v.peakHold,
+    )
+
+    companion object {
+        private fun values(s: Settings) = Values(
+            s.fftSize, s.overlap, s.freqScale, s.minHz, s.maxHz, s.floorDb, s.ceilingDb, s.tiltDbPerOct,
+            s.weighting, s.spectrumStyle, s.attackMs, s.releaseMs, s.peakHold,
+        )
+
+        /** The preset these settings are, or null when something was changed by hand. */
+        fun matching(s: Settings): SpectrumPreset? = values(s).let { v -> entries.firstOrNull { it.v == v } }
+    }
 }
 
 /**
@@ -30,8 +202,17 @@ enum class FreqScale(val label: String) { LOG("Logarithmic"), LINEAR("Linear") }
 
 enum class SpectrumStyle(val label: String) { BARS("Bars"), LINE("Line"), FILLED("Filled curve") }
 
-enum class ColorMap(val label: String) {
-    NEBULA("Nebula"), MAGMA("Magma"), VIRIDIS("Viridis"), ICE("Ice"), MONO("Mono"),
+enum class ColorMap(val label: String, val blurb: String) {
+    NEBULA("Nebula", "Spectra's own violet to cyan"),
+    MAGMA("Magma", "Perceptual, black to cream"),
+    VIRIDIS("Viridis", "Perceptual, colour-blind safe"),
+    ICE("Ice", "Deep blue to white"),
+    MONO("Mono", "Grey scale, for print"),
+    INFERNO("Inferno", "Perceptual, black to yellow-white"),
+    TURBO("Turbo", "Rainbow, the most contrast"),
+    HEAT("Heat", "Red to yellow to white, like restoration tools"),
+    CLASSIC("Classic", "Blue to purple to red to yellow, the old analysers' look"),
+    PHOSPHOR("Phosphor", "Green, like an old scope screen"),
 }
 
 enum class ThemeMode(val label: String) { SYSTEM("Follow system"), DARK("Dark"), LIGHT("Light") }
@@ -173,6 +354,18 @@ data class Settings(
     // ---- held-still scopes and stems ------------------------------------
     val waveformMode: WaveformMode = WaveformMode.FREE,
     /**
+     * The free-running Waveform page's height at full scale, as a share of each lane's half-height: 0.5 draws a
+     * 0 dBFS peak halfway to the edge, so a loud master no longer fills the lane as a solid block. One of
+     * [WAVEFORM_HEIGHTS]; above 1 a quiet signal is magnified and the peaks are cut at the lane's edge.
+     */
+    val waveformHeight: Float = 0.5f,
+    /**
+     * The same zoom for "hold still" and the 2A03 triangle, kept apart: their pictures arrive normalised (to the
+     * trace's own peak, to the chip's ±1), so 1 fills the lane and the steps only shrink or magnify the shape.
+     */
+    val holdHeight: Float = 1f,
+    val nesHeight: Float = 1f,
+    /**
      * Width of every held-still picture. Fixed in time rather than in cycles,
      * so a higher note shows more, narrower cycles — the picture squeezes and
      * stretches with the melody the way chiptune channel scopes do.
@@ -204,6 +397,16 @@ data class Settings(
     val stemSynth: Boolean = true,
     /** CPU threads for the stem model. One is usually fastest: the work per call is tiny. */
     val stemThreads: Int = 1,
+    /** Which model separates a playing file: SpectraGate (ahead of the playhead) or the live one. */
+    val stemEngine: StemEngine = StemEngine.GATE,
+    /** Which model separates the mic and device audio, live: SpectraGateLive2a or StemgenRT. */
+    val liveStemEngine: LiveStemEngine = LiveStemEngine.GATE,
+    /** The kind of music playing, for the SpectraGate models ([SongStyle]). */
+    val songStyle: SongStyle = SongStyle.ANY,
+    /** How tall each Stems lane is drawn against the loudest lane; its level under the mix is beside its name. */
+    val laneHeights: LaneHeights = LaneHeights.GENTLE,
+    /** The lanes' colour preset. */
+    val stemColors: StemColors = StemColors.SPECTRA,
     val nesRegion: Nes2A03.Region = Nes2A03.Region.NTSC,
 
     // ---- oscilloscope ----------------------------------------------------
@@ -229,6 +432,11 @@ data class Settings(
     val page: VizPage = VizPage.SPECTRUM,
     /** In-app frame cap. The S24 Ultra runs at 120 Hz; 60 is plenty and halves the draw cost. */
     val uiFps: Int = 60,
+    /**
+     * How much Settings shows ([SettingsMode]). An install from before has stored settings and opens in
+     * Advanced, as it always did; a fresh install starts in Simple, and the welcome tour asks.
+     */
+    val settingsMode: SettingsMode = SettingsMode.ADVANCED,
 
     // ---- background surfaces --------------------------------------------
     val notificationEnabled: Boolean = true,
@@ -248,6 +456,20 @@ data class Settings(
     /** Hop between analysis blocks, in samples. */
     val hopSize: Int get() = fftSize / overlap
 
+    /** The height the Waveform page's stepper shows and sets: the current mode's own. */
+    val waveformModeHeight: Float
+        get() = when (waveformMode) {
+            WaveformMode.FREE -> waveformHeight
+            WaveformMode.HOLD -> holdHeight
+            WaveformMode.NES -> nesHeight
+        }
+
+    fun withWaveformModeHeight(h: Float): Settings = when (waveformMode) {
+        WaveformMode.FREE -> copy(waveformHeight = h)
+        WaveformMode.HOLD -> copy(holdHeight = h)
+        WaveformMode.NES -> copy(nesHeight = h)
+    }
+
     companion object {
         val DEFAULT_BANDS = listOf(
             // Sub and bass are split at 60 Hz because that is roughly where a
@@ -261,6 +483,9 @@ data class Settings(
             BandDef("Presence", 4000f, 10000f),
             BandDef("Air", 10000f, 20000f),
         )
+
+        /** The Waveform page's height steps. */
+        val WAVEFORM_HEIGHTS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 4f)
 
         /** Off, light, medium, strong. */
         val SCOPE_CLEANS = listOf(0f, 30f, 60f, 120f)

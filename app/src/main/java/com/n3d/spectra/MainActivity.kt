@@ -150,6 +150,8 @@ class MainActivity : ComponentActivity() {
                 val manager = getSystemService(MediaProjectionManager::class.java)
                 projectionRequest.launch(manager.createScreenCaptureIntent())
             }
+            // The file player (FileCapture) is wired in with the file source itself.
+            SourceKind.FILE -> Unit
         }
     }
 

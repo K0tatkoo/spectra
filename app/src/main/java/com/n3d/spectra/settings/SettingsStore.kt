@@ -41,10 +41,28 @@ class SettingsStore private constructor(context: Context) {
     private val _state = MutableStateFlow(Settings())
     val state: StateFlow<Settings> = _state.asStateFlow()
 
+    private val _showWelcome = MutableStateFlow(false)
+
+    /**
+     * True while the welcome tour should show: on a fresh install only (nothing stored yet), until it is
+     * finished or skipped. An install from before the tour existed never sees it uninvited; Settings › About
+     * opens it on demand.
+     */
+    val showWelcome: StateFlow<Boolean> = _showWelcome.asStateFlow()
+
     init {
         scope.launch {
-            val loaded = runCatching { decode(appContext.dataStore.data.first()) }.getOrNull()
-            if (loaded != null) _state.value = loaded
+            val prefs = runCatching { appContext.dataStore.data.first() }.getOrNull() ?: return@launch
+            val loaded = runCatching { decode(prefs) }.getOrNull() ?: return@launch
+            if (prefs.asMap().isEmpty()) {
+                // A fresh install starts in Simple, and the tour asks whether that's right.
+                _state.value = loaded.copy(settingsMode = SettingsMode.SIMPLE)
+                _showWelcome.value = true
+                runCatching { appContext.dataStore.edit { encode(_state.value, it) } }
+            } else {
+                _state.value = loaded
+                _showWelcome.value = prefs[K_WELCOME_DONE] == false
+            }
         }
     }
 
@@ -52,6 +70,15 @@ class SettingsStore private constructor(context: Context) {
     fun awaitLoaded(): Settings = runBlocking {
         runCatching { decode(appContext.dataStore.data.first()) }.getOrDefault(_state.value)
             .also { _state.value = it }
+    }
+
+    /** Opens the welcome tour again (Settings › About). */
+    fun openWelcome() { _showWelcome.value = true }
+
+    /** The tour was finished or skipped: it stays closed until asked for. */
+    fun finishWelcome() {
+        _showWelcome.value = false
+        scope.launch { runCatching { appContext.dataStore.edit { it[K_WELCOME_DONE] = true } } }
     }
 
     private var writeJob: Job? = null
@@ -76,7 +103,8 @@ class SettingsStore private constructor(context: Context) {
         }
     }
 
-    fun resetToDefaults() = update { Settings() }
+    /** Back to the defaults, keeping how much Settings shows. */
+    fun resetToDefaults() = update { Settings(settingsMode = it.settingsMode) }
 
     // ---- serialisation -----------------------------------------------------
 
@@ -129,6 +157,9 @@ class SettingsStore private constructor(context: Context) {
         p[K_CORR_WINDOW] = s.correlationWindowMs
 
         p[K_WAVE_MODE] = s.waveformMode.name
+        p[K_WAVE_HEIGHT] = s.waveformHeight
+        p[K_HOLD_HEIGHT] = s.holdHeight
+        p[K_NES_HEIGHT] = s.nesHeight
         p[K_SCOPE_WINDOW] = s.scopeWindowMs
         p[K_SCOPE_CLEAN] = s.scopeCleanMs
         p[K_HOLD_VOCALS] = s.holdVocals
@@ -138,6 +169,11 @@ class SettingsStore private constructor(context: Context) {
         p[K_HOLD_BASS] = s.holdBass
         p[K_HOLD_DRUMS] = s.holdDrums
         p[K_STEM_THREADS] = s.stemThreads
+        p[K_STEM_ENGINE] = s.stemEngine.name
+        p[K_LIVE_STEM_ENGINE] = s.liveStemEngine.name
+        p[K_SONG_STYLE] = s.songStyle.name
+        p[K_LANE_HEIGHTS] = s.laneHeights.name
+        p[K_STEM_COLORS] = s.stemColors.name
         p[K_NES_REGION] = s.nesRegion.name
 
         p[K_OSC_MODE] = s.oscMode.name
@@ -151,6 +187,7 @@ class SettingsStore private constructor(context: Context) {
         p[K_THEME] = s.theme.name
         p[K_PAGE] = s.page.name
         p[K_UI_FPS] = s.uiFps
+        p[K_SETTINGS_MODE] = s.settingsMode.name
 
         p[K_NOTIF_ON] = s.notificationEnabled
         p[K_NOTIF_FPS] = s.notificationFps
@@ -216,6 +253,9 @@ class SettingsStore private constructor(context: Context) {
             correlationWindowMs = p[K_CORR_WINDOW] ?: d.correlationWindowMs,
 
             waveformMode = p.enum(K_WAVE_MODE, d.waveformMode),
+            waveformHeight = p[K_WAVE_HEIGHT] ?: d.waveformHeight,
+            holdHeight = p[K_HOLD_HEIGHT] ?: d.holdHeight,
+            nesHeight = p[K_NES_HEIGHT] ?: d.nesHeight,
             scopeWindowMs = p[K_SCOPE_WINDOW] ?: d.scopeWindowMs,
             scopeCleanMs = p[K_SCOPE_CLEAN] ?: d.scopeCleanMs,
             holdVocals = p[K_HOLD_VOCALS] ?: d.holdVocals,
@@ -225,6 +265,11 @@ class SettingsStore private constructor(context: Context) {
             holdBass = p[K_HOLD_BASS] ?: d.holdBass,
             holdDrums = p[K_HOLD_DRUMS] ?: d.holdDrums,
             stemThreads = p[K_STEM_THREADS] ?: d.stemThreads,
+            stemEngine = p.enum(K_STEM_ENGINE, d.stemEngine),
+            liveStemEngine = p.enum(K_LIVE_STEM_ENGINE, d.liveStemEngine),
+            songStyle = p.enum(K_SONG_STYLE, d.songStyle),
+            laneHeights = p.enum(K_LANE_HEIGHTS, d.laneHeights),
+            stemColors = p.enum(K_STEM_COLORS, d.stemColors),
             nesRegion = p.enum(K_NES_REGION, d.nesRegion),
 
             oscMode = p.enum(K_OSC_MODE, d.oscMode),
@@ -238,6 +283,7 @@ class SettingsStore private constructor(context: Context) {
             theme = p.enum(K_THEME, d.theme),
             page = p.enum(K_PAGE, d.page),
             uiFps = p[K_UI_FPS] ?: d.uiFps,
+            settingsMode = p.enum(K_SETTINGS_MODE, d.settingsMode),
 
             notificationEnabled = p[K_NOTIF_ON] ?: d.notificationEnabled,
             notificationFps = p[K_NOTIF_FPS] ?: d.notificationFps,
@@ -328,6 +374,14 @@ class SettingsStore private constructor(context: Context) {
         private val K_HOLD_BASS = booleanPreferencesKey("hold_bass")
         private val K_HOLD_DRUMS = booleanPreferencesKey("hold_drums")
         private val K_STEM_THREADS = intPreferencesKey("stem_threads")
+        private val K_STEM_ENGINE = stringPreferencesKey("stem_engine")
+        private val K_LIVE_STEM_ENGINE = stringPreferencesKey("live_stem_engine")
+        private val K_SONG_STYLE = stringPreferencesKey("song_style")
+        private val K_LANE_HEIGHTS = stringPreferencesKey("lane_heights")
+        private val K_STEM_COLORS = stringPreferencesKey("stem_colors")
+        private val K_WAVE_HEIGHT = floatPreferencesKey("waveform_height")
+        private val K_HOLD_HEIGHT = floatPreferencesKey("hold_height")
+        private val K_NES_HEIGHT = floatPreferencesKey("nes_height")
         private val K_NES_REGION = stringPreferencesKey("nes_region")
 
         private val K_OSC_MODE = stringPreferencesKey("osc_mode")
@@ -341,6 +395,8 @@ class SettingsStore private constructor(context: Context) {
         private val K_THEME = stringPreferencesKey("theme")
         private val K_PAGE = stringPreferencesKey("page")
         private val K_UI_FPS = intPreferencesKey("ui_fps")
+        private val K_SETTINGS_MODE = stringPreferencesKey("settings_mode")
+        private val K_WELCOME_DONE = booleanPreferencesKey("welcome_done")
 
         private val K_NOTIF_ON = booleanPreferencesKey("notif_on")
         private val K_NOTIF_FPS = intPreferencesKey("notif_fps")
