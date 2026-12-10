@@ -23,11 +23,13 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.n3d.spectra.audio.AudioEngine
+import com.n3d.spectra.audio.FilePlayer
 import com.n3d.spectra.service.AnalyzerService
 import com.n3d.spectra.settings.SourceKind
 import com.n3d.spectra.ui.MainViewModel
 import com.n3d.spectra.ui.screens.HomeScreen
 import com.n3d.spectra.ui.screens.SettingsScreen
+import com.n3d.spectra.ui.screens.WelcomeScreen
 import com.n3d.spectra.ui.theme.SpectraTheme
 
 /**
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var micPermission: ActivityResultLauncher<String>
     private lateinit var notificationPermission: ActivityResultLauncher<String>
     private lateinit var projectionRequest: ActivityResultLauncher<Intent>
+    private lateinit var filePicker: ActivityResultLauncher<Array<String>>
 
     /** Set when a start was interrupted by a permission prompt. */
     private var pendingSource: SourceKind? = null
@@ -79,19 +82,32 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) playFile(uri)
+        }
+
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             SpectraTheme(settings.theme) {
                 var showSettings by remember { mutableStateOf(false) }
+                val showWelcome by viewModel.showWelcome.collectAsStateWithLifecycle()
                 // Settings is a screen inside this one Activity, so without this
                 // the system back gesture closed the whole app instead of it.
-                BackHandler(enabled = showSettings) { showSettings = false }
-                if (showSettings) {
+                BackHandler(enabled = showSettings && !showWelcome) { showSettings = false }
+                BackHandler(enabled = showWelcome) { viewModel.finishWelcome() }
+                if (showWelcome) {
+                    WelcomeScreen(
+                        mode = settings.settingsMode,
+                        onMode = { mode -> viewModel.update { it.copy(settingsMode = mode) } },
+                        onFinish = viewModel::finishWelcome,
+                    )
+                } else if (showSettings) {
                     SettingsScreen(
                         viewModel = viewModel,
                         onBack = { showSettings = false },
                         onRequestOverlayPermission = ::requestOverlayPermission,
                         canDrawOverlays = ::canDrawOverlays,
+                        onOpenWelcome = viewModel::openWelcome,
                     )
                 } else {
                     HomeScreen(
@@ -99,6 +115,7 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = { showSettings = true },
                         onStart = ::start,
                         onStop = ::stop,
+                        onPickFile = ::pickFile,
                     )
                 }
             }
@@ -128,6 +145,11 @@ class MainActivity : ComponentActivity() {
 
     private fun start() {
         val source = viewModel.settings.value.source
+        // A file plays through Spectra itself: no microphone, nothing to consent to.
+        if (source == SourceKind.FILE) {
+            beginCapture(source)
+            return
+        }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -150,9 +172,29 @@ class MainActivity : ComponentActivity() {
                 val manager = getSystemService(MediaProjectionManager::class.java)
                 projectionRequest.launch(manager.createScreenCaptureIntent())
             }
-            // The file player (FileCapture) is wired in with the file source itself.
-            SourceKind.FILE -> Unit
+            SourceKind.FILE -> if (FilePlayer.song == null) pickFile() else startFileService()
         }
+    }
+
+    /** Opens the system's file picker for a song to play through Spectra. */
+    private fun pickFile() = filePicker.launch(arrayOf("audio/*"))
+
+    private fun playFile(uri: Uri) {
+        // Keep the right to read it, so the same song can be played again after the app restarts.
+        runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val song = runCatching { FilePlayer.load(this, uri) }.getOrNull()
+        if (song == null) {
+            toast("Spectra could not read that file.")
+            return
+        }
+        if (viewModel.settings.value.source != SourceKind.FILE) {
+            viewModel.update { it.copy(source = SourceKind.FILE) }
+        }
+        startFileService()
+    }
+
+    private fun startFileService() {
+        ContextCompat.startForegroundService(this, AnalyzerService.intent(this, AnalyzerService.ACTION_START_FILE))
     }
 
     /**

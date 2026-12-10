@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.n3d.spectra.audio.AudioEngine
+import com.n3d.spectra.audio.FilePlayer
 import com.n3d.spectra.dsp.AnalysisFrame
 import com.n3d.spectra.dsp.PeakHold
 import com.n3d.spectra.settings.OscMode
@@ -63,11 +65,13 @@ import com.n3d.spectra.ui.neu.NeuIconAction
 import com.n3d.spectra.ui.neu.NeuIconButton
 import com.n3d.spectra.ui.neu.NeuIcons
 import com.n3d.spectra.ui.neu.NeuSegmented
+import com.n3d.spectra.ui.neu.NeuSlider
 import com.n3d.spectra.ui.neu.NeuWell
 import com.n3d.spectra.ui.theme.LocalPalette
 import com.n3d.spectra.ui.theme.Neumorph
 import com.n3d.spectra.ui.theme.toComposeColor
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 @Composable
 fun HomeScreen(
@@ -75,6 +79,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onPickFile: () -> Unit,
 ) {
     val palette = LocalPalette.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -213,6 +218,11 @@ fun HomeScreen(
         Spacer(Modifier.height(12.dp))
         Readouts(frame)
 
+        if (settings.source == SourceKind.FILE) {
+            Spacer(Modifier.height(12.dp))
+            FilePlayerRow(running = running, onStart = onStart, onPickFile = onPickFile)
+        }
+
         Spacer(Modifier.height(12.dp))
         NeuSegmented(
             options = SourceKind.entries.toList(),
@@ -241,12 +251,14 @@ fun HomeScreen(
                 primary = !running,
                 modifier = Modifier.weight(1f),
             )
-            NeuIconButton(
-                onClick = { AudioEngine.setPaused(!paused) },
-                icon = if (paused) NeuIcons.Play else NeuIcons.Pause,
-                contentDescription = if (paused) "Resume" else "Pause",
-                active = paused,
-            )
+            if (settings.source != SourceKind.FILE) {
+                NeuIconButton(
+                    onClick = { AudioEngine.setPaused(!paused) },
+                    icon = if (paused) NeuIcons.Play else NeuIcons.Pause,
+                    contentDescription = if (paused) "Resume" else "Pause",
+                    active = paused,
+                )
+            }
             NeuIconButton(onClick = viewModel::resetMeters, icon = NeuIcons.Reset, contentDescription = "Reset meters")
         }
     }
@@ -465,3 +477,75 @@ private fun statusText(state: AudioEngine.State, paused: Boolean): String = when
     AudioEngine.State.Starting -> "starting…"
     AudioEngine.State.Idle -> "idle"
 }
+
+/**
+ * The Audio file source's player: the song, play and pause, where it is and how long it runs, a seek bar, and
+ * a button to pick another song. Seeking waits for the finger to settle, so a drag doesn't seek on every pixel.
+ */
+@Composable
+private fun FilePlayerRow(running: Boolean, onStart: () -> Unit, onPickFile: () -> Unit) {
+    val palette = LocalPalette.current
+    val player by FilePlayer.state.collectAsStateWithLifecycle()
+    val song = player.song
+    var scrub by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(scrub) {
+        val target = scrub ?: return@LaunchedEffect
+        delay(120)
+        FilePlayer.seekTo(target.toLong())
+        delay(250)
+        scrub = null
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            NeuIconButton(
+                onClick = {
+                    when {
+                        song == null -> onPickFile()
+                        !running -> onStart()
+                        else -> FilePlayer.toggle()
+                    }
+                },
+                icon = if (running && player.playing) NeuIcons.Pause else NeuIcons.Play,
+                contentDescription = if (running && player.playing) "Pause the song" else "Play the song",
+                size = 44.dp,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    song?.name ?: "No song picked",
+                    color = (if (song == null) palette.textFaint else palette.text).toComposeColor(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val at = scrub?.toLong() ?: player.positionMs
+                Text(
+                    if (song == null) "Pick a song to play it through Spectra"
+                    else "${clock(at)} / ${clock(song.durationMs)}" + if (player.ended) " · ended" else "",
+                    color = palette.textFaint.toComposeColor(),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            NeuButton(onClick = onPickFile, label = if (song == null) "Pick a song" else "Change")
+        }
+        if (song != null && song.durationMs > 0) {
+            NeuSlider(
+                value = scrub ?: player.positionMs.toFloat(),
+                onValueChange = { scrub = it },
+                valueRange = 0f..song.durationMs.toFloat(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+/** 3:07, or 1:02:45 past an hour. */
+private fun clock(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+    else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+}
+

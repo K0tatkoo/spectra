@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- The Audio file source plays a song the user picked; the service runs as media playback for it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <!-- The floating overlay. Granted through a Settings screen, never a dialog. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
@@ -55,14 +57,14 @@
             thread, the lock-screen notification, the floating overlay and the
             widget pushes. Two services would mean two copies of the ring buffer.
 
-            Both types are declared; the one actually passed to startForeground()
+            All three types are declared; the one actually passed to startForeground()
             is chosen at runtime from the selected source, because Android 14+
             rejects a mediaProjection-typed service that has no consent token.
         -->
         <service
             android:name=".service.AnalyzerService"
             android:exported="false"
-            android:foregroundServiceType="microphone|mediaProjection" />
+            android:foregroundServiceType="microphone|mediaProjection|mediaPlayback" />
 
         <receiver
             android:name=".widget.SpectraWidgetProvider"

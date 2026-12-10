@@ -51,6 +51,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun update(transform: (Settings) -> Settings) = store.update(transform)
 
+    /** The welcome tour: on a fresh install, and from Settings › About. */
+    val showWelcome: StateFlow<Boolean> = store.showWelcome
+
+    fun openWelcome() = store.openWelcome()
+
+    fun finishWelcome() = store.finishWelcome()
+
     fun resetSettings() = store.resetToDefaults()
 
     fun resetMeters() = AudioEngine.resetMeters()

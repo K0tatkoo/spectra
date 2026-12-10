@@ -19,6 +19,8 @@ import android.util.Log
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.n3d.spectra.audio.AudioEngine
+import com.n3d.spectra.audio.FileCapture
+import com.n3d.spectra.audio.FilePlayer
 import com.n3d.spectra.audio.MicCapture
 import com.n3d.spectra.audio.PlaybackCapture
 import com.n3d.spectra.settings.Settings
@@ -151,13 +153,16 @@ class AnalyzerService : Service() {
         }
         when (action) {
             ACTION_START_MIC -> startMicrophone()
+            ACTION_START_FILE -> startFile()
             ACTION_START_PLAYBACK -> startPlayback(intent)
             ACTION_STOP -> {
                 stopEverything()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_PAUSE -> {
-                AudioEngine.setPaused(!AudioEngine.paused.value)
+                // A playing file pauses the music itself; a live input freezes the picture.
+                if (settings.source == SourceKind.FILE) FilePlayer.toggle()
+                else AudioEngine.setPaused(!AudioEngine.paused.value)
                 scheduleNotification(0)
             }
             ACTION_CYCLE_PAGE -> {
@@ -182,6 +187,19 @@ class AnalyzerService : Service() {
         goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         releaseProjection()
         AudioEngine.start(MicCapture(this, settings))
+        syncOverlay(force = true)
+    }
+
+    /** Plays the song picked in [FilePlayer] through Spectra: a media-playback service, no permission needed. */
+    private fun startFile() {
+        val song = FilePlayer.song
+        if (song == null) {
+            stopEverything()
+            return
+        }
+        goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        releaseProjection()
+        AudioEngine.start(FileCapture(this, song))
         syncOverlay(force = true)
     }
 
@@ -229,6 +247,10 @@ class AnalyzerService : Service() {
             AudioEngine.start(PlaybackCapture(mp, settings.sampleRate, settings.stereo))
         } else if (settings.source == SourceKind.MICROPHONE) {
             AudioEngine.start(MicCapture(this, settings))
+        } else if (settings.source == SourceKind.FILE && FilePlayer.song != null) {
+            // A file carries on from where it was, not from 0:00.
+            FilePlayer.pendingSeekMs = FilePlayer.state.value.positionMs
+            AudioEngine.start(FileCapture(this, FilePlayer.song!!))
         } else {
             // Switching to device audio needs a fresh consent token, which only
             // an Activity can ask for.
@@ -415,6 +437,7 @@ class AnalyzerService : Service() {
 
         const val ACTION_START_MIC = "com.n3d.spectra.action.START_MIC"
         const val ACTION_START_PLAYBACK = "com.n3d.spectra.action.START_PLAYBACK"
+        const val ACTION_START_FILE = "com.n3d.spectra.action.START_FILE"
         const val ACTION_STOP = "com.n3d.spectra.action.STOP"
         const val ACTION_TOGGLE_PAUSE = "com.n3d.spectra.action.TOGGLE_PAUSE"
         const val ACTION_CYCLE_PAGE = "com.n3d.spectra.action.CYCLE_PAGE"
