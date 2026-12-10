@@ -117,7 +117,8 @@ class VizPainter(var palette: Palette = Palette.DARK) {
                 VizPage.WAVEFORM -> when (s.waveformMode) {
                     WaveformMode.FREE -> drawWaveform(canvas, area, frame, s, compact)
                     WaveformMode.HOLD -> drawHold(canvas, area, frame, s, compact)
-                    WaveformMode.NES -> drawNesTriangle(canvas, area, frame.nes, NesOptions(region = s.nesRegion), frame, compact)
+                    WaveformMode.NES ->
+                        drawNesTriangle(canvas, area, frame.nes, NesOptions(region = s.nesRegion), frame, compact, s.nesHeight)
                 }
                 VizPage.OSCILLOSCOPE -> drawOscilloscope(canvas, area, frame, s, compact)
                 VizPage.STEMS -> drawStems(canvas, area, frame, s, compact)
@@ -845,15 +846,23 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         if (stereo) {
             val gap = dp(4f)
             val h = (area.height() - gap) / 2f
-            drawTrace(canvas, RectF(area.left, area.top, area.right, area.top + h), f.waveL, palette.accent, compact)
-            drawTrace(canvas, RectF(area.left, area.top + h + gap, area.right, area.bottom), f.waveR, palette.accent2, compact)
+            val height = s.waveformHeight
+            drawTrace(canvas, RectF(area.left, area.top, area.right, area.top + h), f.waveL, palette.accent, compact, height)
+            drawTrace(canvas, RectF(area.left, area.top + h + gap, area.right, area.bottom), f.waveR, palette.accent2, compact, height)
         } else {
-            drawTrace(canvas, area, f.waveL, palette.accent, compact)
+            drawTrace(canvas, area, f.waveL, palette.accent, compact, s.waveformHeight)
         }
     }
 
-    private fun drawTrace(canvas: Canvas, r: RectF, samples: FloatArray, color: Int, compact: Boolean) {
+    /**
+     * One channel of the free-running waveform. [height] is full scale as a share of the lane's half-height:
+     * at 0.5 (the default) a 0 dBFS peak reaches halfway, so a loud master no longer fills the lane as a solid
+     * block, and full scale shows as two faint dashes; above 1 a quiet signal is magnified and cut at the edge.
+     */
+    private fun drawTrace(canvas: Canvas, r: RectF, samples: FloatArray, color: Int, compact: Boolean, height: Float = 1f) {
         if (samples.isEmpty()) return
+        canvas.save()
+        canvas.clipRect(r)
         paint.reset()
         paint.isAntiAlias = true
         paint.style = Paint.Style.STROKE
@@ -861,17 +870,36 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         paint.color = Palette.withAlpha(palette.line, 0.9f)
         canvas.drawLine(r.left, r.centerY(), r.right, r.centerY(), paint)
 
+        val half = r.height() / 2f * 0.94f
+        val full = half * height
+        if (height < 1f) {
+            // Full scale, ±0 dBFS, as two faint dashes while it is inside the lane: the height reads as a level.
+            paint.color = palette.line
+            paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(dp(3f), dp(4f)), 0f)
+            canvas.drawLine(r.left, r.centerY() - full, r.right, r.centerY() - full, paint)
+            canvas.drawLine(r.left, r.centerY() + full, r.right, r.centerY() + full, paint)
+            paint.pathEffect = null
+            if (!compact) {
+                monoPaint.textSize = sp(8.5f)
+                monoPaint.color = palette.textFaint
+                monoPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText("0 dBFS", r.right - dp(2f), r.centerY() - full - dp(3f), monoPaint)
+                monoPaint.textAlign = Paint.Align.LEFT
+            }
+        }
+
         path.reset()
-        val half = r.height() / 2f
+        val limit = (r.height() / 2f / full.coerceAtLeast(1f)) + 0.05f
         for (i in samples.indices) {
             val x = r.left + r.width() * i / (samples.size - 1f)
-            val y = r.centerY() - samples[i].coerceIn(-1f, 1f) * half * 0.94f
+            val y = r.centerY() - samples[i].coerceIn(-limit, limit) * full
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         paint.strokeWidth = dp(if (compact) 1.1f else 1.5f)
         paint.color = color
         paint.strokeJoin = Paint.Join.ROUND
         canvas.drawPath(path, paint)
+        canvas.restore()
     }
 
     // ---- held-still scopes ------------------------------------------------
@@ -967,7 +995,7 @@ class VizPainter(var palette: Palette = Palette.DARK) {
             drawIdleText(canvas, area, "listening for a note to hold", compact)
             return
         }
-        drawScopeLane(canvas, area, "Mix", trace, palette.accent2, compact, large = true)
+        drawScopeLane(canvas, area, "Mix", trace, palette.accent2, compact, large = true, amplitude = s.holdHeight)
     }
 
     /**
@@ -983,6 +1011,8 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         color: Int,
         compact: Boolean,
         large: Boolean = false,
+        /** Scales the trace: 1 is full height (the trace arrives normalised to its own peak). */
+        amplitude: Float = 1f,
     ) {
         if (r.height() < 4f) return
         val labelH = if (compact) 0f else sp(if (large) 16f else 12f)
@@ -1001,7 +1031,7 @@ class VizPainter(var palette: Palette = Palette.DARK) {
             path.reset()
             for (i in pts.indices) {
                 val x = plot.left + plot.width() * i / (pts.size - 1f)
-                val y = plot.centerY() - pts[i].coerceIn(-1.1f, 1.1f) * half
+                val y = plot.centerY() - (pts[i] * amplitude).coerceIn(-1.1f, 1.1f) * half
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             val alpha = when {
@@ -1090,6 +1120,8 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         o: NesOptions,
         f: AnalysisFrame,
         compact: Boolean,
+        /** The page's Height: 1 fills the well with the chip's ±1; the staircase, ladder and numbers scale with it. */
+        zoom: Float = 1f,
     ) {
         val headerH = if (compact) 0f else dp(26f)
         // Two lines, not the desktop's one: a phone is too narrow for the
@@ -1100,7 +1132,7 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         if (plot.width() < 8f || plot.height() < 8f) return
 
         val cycles = (reading?.cycles ?: o.cycles).coerceIn(1, 8)
-        drawNesGrid(canvas, plot, cycles, o, compact)
+        drawNesGrid(canvas, plot, cycles, o, compact, zoom)
 
         if (reading == null) {
             drawIdleText(
@@ -1112,8 +1144,10 @@ class VizPainter(var palette: Palette = Palette.DARK) {
             return
         }
 
-        val half = plot.height() / 2f * 0.92f
-        fun yFor(v: Float) = plot.centerY() - v.coerceIn(-1.15f, 1.15f) * half
+        val half = plot.height() / 2f * 0.92f * zoom
+        // Overshoot is drawn up to the well's edge (15 % past the chip's ±1 at full height; further zoomed out).
+        val reach = max(1.15f, plot.height() / 2f / half + 0.05f)
+        fun yFor(v: Float) = plot.centerY() - v.coerceIn(-reach, reach) * half
         fun xFor(phase: Float) = plot.left + plot.width() * phase / cycles
 
         // Clipped to the well: the scale leaves 15 % of headroom so an overshoot
@@ -1137,17 +1171,18 @@ class VizPainter(var palette: Palette = Palette.DARK) {
     }
 
     /** The 4-bit ladder and the 32-step time grid: the chip's two quantisations, drawn. */
-    private fun drawNesGrid(canvas: Canvas, plot: RectF, cycles: Int, o: NesOptions, compact: Boolean) {
+    private fun drawNesGrid(canvas: Canvas, plot: RectF, cycles: Int, o: NesOptions, compact: Boolean, zoom: Float = 1f) {
         paint.reset()
         paint.isAntiAlias = true
         paint.color = palette.bgDeep
         canvas.drawRoundRect(plot, dp(Neu.RADIUS_SM), dp(Neu.RADIUS_SM), paint)
 
         paint.style = Paint.Style.STROKE
-        val half = plot.height() / 2f * 0.92f
+        val half = plot.height() / 2f * 0.92f * zoom
         if (o.showLevels) {
             for (level in 0 until Nes2A03.LEVELS) {
                 val y = plot.centerY() - Nes2A03.valueOfLevel(level) * half
+                if (y < plot.top || y > plot.bottom) continue
                 // The chip has no zero: the two levels either side of the middle
                 // are the ones it can never straddle, so they get the stronger line.
                 val emphasis = if (level == 7 || level == 8) 0.55f else 0.24f
@@ -1309,6 +1344,8 @@ class VizPainter(var palette: Palette = Palette.DARK) {
         monoPaint.textAlign = Paint.Align.RIGHT
         for (level in intArrayOf(0, 4, 8, 11, 15)) {
             val y = yFor(Nes2A03.valueOfLevel(level))
+            // Zoomed in, the outer levels leave the well: their numbers go with them rather than over the readouts.
+            if (y < r.top - 1f || y > r.bottom + 1f) continue
             canvas.drawText("$level", r.right - dp(3f), y + sp(2.6f), monoPaint)
         }
         monoPaint.textAlign = Paint.Align.LEFT

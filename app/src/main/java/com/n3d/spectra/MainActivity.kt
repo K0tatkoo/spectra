@@ -86,6 +86,7 @@ class MainActivity : ComponentActivity() {
         filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) playFile(uri)
         }
+        restoreLastFile()
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -137,8 +138,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() {
-        super.onStart()
+    /**
+     * Asked when Spectra first starts listening, never on launch: a fresh install opens on the welcome tour,
+     * and a prompt under it would come before the tour has said what the app is.
+     */
+    private fun askForNotifications() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -178,6 +182,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginCapture(source: SourceKind) {
+        askForNotifications()
         when (source) {
             SourceKind.MICROPHONE -> ContextCompat.startForegroundService(
                 this,
@@ -202,10 +207,20 @@ class MainActivity : ComponentActivity() {
             toast("Spectra could not read that file.")
             return
         }
+        getSharedPreferences(FILE_PREFS, MODE_PRIVATE).edit().putString(KEY_LAST_FILE, uri.toString()).apply()
         if (viewModel.settings.value.source != SourceKind.FILE) {
             viewModel.update { it.copy(source = SourceKind.FILE) }
         }
         startFileService()
+    }
+
+    /** The song picked last time, ready to play again, while Spectra still may read it. */
+    private fun restoreLastFile() {
+        if (FilePlayer.song != null) return
+        val stored = getSharedPreferences(FILE_PREFS, MODE_PRIVATE).getString(KEY_LAST_FILE, null) ?: return
+        val uri = Uri.parse(stored)
+        val allowed = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        if (allowed) runCatching { FilePlayer.load(this, uri) }
     }
 
     private fun startFileService() {
@@ -234,5 +249,10 @@ class MainActivity : ComponentActivity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private companion object {
+        const val FILE_PREFS = "spectra_file"
+        const val KEY_LAST_FILE = "last_file"
     }
 }

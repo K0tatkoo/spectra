@@ -46,9 +46,11 @@ import com.n3d.spectra.audio.AudioEngine
 import com.n3d.spectra.audio.FilePlayer
 import com.n3d.spectra.dsp.AnalysisFrame
 import com.n3d.spectra.dsp.PeakHold
+import com.n3d.spectra.settings.ColorMap
 import com.n3d.spectra.settings.OscMode
 import com.n3d.spectra.settings.Settings
 import com.n3d.spectra.settings.SourceKind
+import com.n3d.spectra.settings.SpectrumPreset
 import com.n3d.spectra.settings.VersionLabel
 import com.n3d.spectra.settings.VizPage
 import com.n3d.spectra.settings.WaveformMode
@@ -64,6 +66,7 @@ import com.n3d.spectra.ui.neu.NeuChip
 import com.n3d.spectra.ui.neu.NeuIconAction
 import com.n3d.spectra.ui.neu.NeuIconButton
 import com.n3d.spectra.ui.neu.NeuIcons
+import com.n3d.spectra.ui.neu.NeuPicker
 import com.n3d.spectra.ui.neu.NeuSegmented
 import com.n3d.spectra.ui.neu.NeuSlider
 import com.n3d.spectra.ui.neu.NeuWell
@@ -195,15 +198,45 @@ fun HomeScreen(
             onSelect = { page -> viewModel.update { it.copy(page = page) } },
         )
 
+        if (settings.page == VizPage.SPECTRUM) {
+            Spacer(Modifier.height(12.dp))
+            // A professional starting point for the page; "Custom" once one of its numbers is changed.
+            NeuPicker(
+                options = listOf<SpectrumPreset?>(null) + SpectrumPreset.entries,
+                selected = SpectrumPreset.matching(settings),
+                onSelect = { v -> if (v != null) viewModel.update { v.apply(it) } },
+                labelOf = { it?.let { p -> "${p.short} · ${p.blurb}" } ?: "Custom view" },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        if (settings.page == VizPage.SPECTROGRAM) {
+            Spacer(Modifier.height(12.dp))
+            NeuPicker(
+                options = ColorMap.entries.toList(),
+                selected = settings.colorMap,
+                onSelect = { v -> viewModel.update { it.copy(colorMap = v) } },
+                labelOf = { "${it.label} · ${it.blurb}" },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         if (settings.page == VizPage.WAVEFORM) {
             Spacer(Modifier.height(12.dp))
-            NeuSegmented(
-                options = WaveformMode.entries.toList(),
-                selected = settings.waveformMode,
-                onSelect = { mode -> viewModel.update { it.copy(waveformMode = mode) } },
-                modifier = Modifier.fillMaxWidth(),
-                labelOf = { it.label },
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                NeuSegmented(
+                    options = WaveformMode.entries.toList(),
+                    selected = settings.waveformMode,
+                    onSelect = { mode -> viewModel.update { it.copy(waveformMode = mode) } },
+                    modifier = Modifier.weight(1f),
+                    labelOf = { it.label },
+                )
+                Spacer(Modifier.width(10.dp))
+                HeightStepper(
+                    height = settings.waveformModeHeight,
+                    onHeight = { h -> viewModel.update { it.withWaveformModeHeight(h) } },
+                )
+            }
         }
 
         if (settings.page == VizPage.OSCILLOSCOPE) {
@@ -557,5 +590,36 @@ private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s >= 3600) String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     else String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+}
+
+/** The Waveform page's Height: − and + through 25–400 %, each mode keeping its own. */
+@Composable
+private fun HeightStepper(height: Float, onHeight: (Float) -> Unit) {
+    val palette = LocalPalette.current
+    val steps = Settings.WAVEFORM_HEIGHTS
+    val at = steps.indices.minBy { kotlin.math.abs(steps[it] - height) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        NeuIconButton(
+            onClick = { onHeight(steps[(at - 1).coerceAtLeast(0)]) },
+            icon = NeuIcons.Minus,
+            contentDescription = "Lower",
+            size = 40.dp,
+        )
+        Text(
+            "${(steps[at] * 100).toInt()}%",
+            color = palette.text.toComposeColor(),
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(46.dp),
+        )
+        NeuIconButton(
+            onClick = { onHeight(steps[(at + 1).coerceAtMost(steps.lastIndex)]) },
+            icon = NeuIcons.Plus,
+            contentDescription = "Taller",
+            size = 40.dp,
+        )
+    }
 }
 
