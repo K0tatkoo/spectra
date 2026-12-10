@@ -58,6 +58,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun finishWelcome() = store.finishWelcome()
 
+    /**
+     * The DJ-count reading the listener asked to see counted the other way, or null: the swap is kept until
+     * the music moves more than 8 % away from it (for a file, against the whole song's tempo).
+     */
+    var tempoSwapBase: Double? = null
+        private set
+
+    fun tempoSwapped(bpm: Double): Boolean {
+        val base = tempoSwapBase ?: return false
+        return bpm > 0 && kotlin.math.abs(bpm / base - 1) < 0.08
+    }
+
+    fun swapTempoCount(key: Double) {
+        tempoSwapBase = if (tempoSwapBase == null) key else null
+    }
+
     fun resetSettings() = store.resetToDefaults()
 
     fun resetMeters() = AudioEngine.resetMeters()

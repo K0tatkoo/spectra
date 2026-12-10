@@ -40,6 +40,9 @@ class MicCapture(
     override val describe: String
         get() = "${sourceName(chosenSource)} · ${sampleRate / 1000f} kHz · ${if (channelCount == 2) "stereo" else "mono"}"
 
+    /** Android gives no input latency; a phone's mic path is typically about 20 ms. */
+    override val latencySeconds: Double get() = 0.02
+
     override fun build(rate: Int, channelMask: Int, encoding: Int, bufferBytes: Int): AudioRecord? {
         val format = AudioFormat.Builder()
             .setEncoding(encoding)

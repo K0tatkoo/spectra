@@ -80,6 +80,7 @@ fun HomeScreen(
     onStart: () -> Unit,
     onStop: () -> Unit,
     onPickFile: () -> Unit,
+    onOpenTempo: () -> Unit,
 ) {
     val palette = LocalPalette.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -151,6 +152,15 @@ fun HomeScreen(
                     fontSize = 11.sp,
                 )
             }
+            // The tempo, on every page: the BPM with a light on the beat. Tapping it opens the tempo panel.
+            TempoBadge(
+                running = state is AudioEngine.State.Running,
+                source = settings.source,
+                frozen = paused,
+                swapped = viewModel::tempoSwapped,
+                onOpen = onOpenTempo,
+            )
+            Spacer(Modifier.width(10.dp))
             NeuIconButton(onClick = onOpenSettings, icon = NeuIcons.Tune, contentDescription = "Settings")
         }
 

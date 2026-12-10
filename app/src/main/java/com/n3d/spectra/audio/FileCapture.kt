@@ -32,6 +32,10 @@ class FileCapture(private val context: Context, private val song: FilePlayer.Son
     override val describe: String
         get() = "${song.name} · " + String.format(java.util.Locale.US, "%.1f kHz", sampleRate / 1000f)
 
+    /** What the engine analyses goes to the speaker's buffer next: it is heard about that buffer later. */
+    override val latencySeconds: Double
+        get() = -(track?.bufferSizeInFrames ?: 0) / sampleRate.toDouble()
+
     /** The file frame the next block [read] hands out starts at: where the analysis (and the stems) are. */
     @Volatile var playheadFrame: Long = 0
         private set
@@ -146,6 +150,7 @@ class FileCapture(private val context: Context, private val song: FilePlayer.Son
         extractor = ex
         codec = dec
         track = out
+        TempoHub.attachFile(context, song.uri)
         running = true
         FilePlayer.capture = this
         val pending = FilePlayer.pendingSeekMs

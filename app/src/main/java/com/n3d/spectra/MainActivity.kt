@@ -29,6 +29,7 @@ import com.n3d.spectra.settings.SourceKind
 import com.n3d.spectra.ui.MainViewModel
 import com.n3d.spectra.ui.screens.HomeScreen
 import com.n3d.spectra.ui.screens.SettingsScreen
+import com.n3d.spectra.ui.screens.TempoScreen
 import com.n3d.spectra.ui.screens.WelcomeScreen
 import com.n3d.spectra.ui.theme.SpectraTheme
 
@@ -90,16 +91,29 @@ class MainActivity : ComponentActivity() {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             SpectraTheme(settings.theme) {
                 var showSettings by remember { mutableStateOf(false) }
+                var showTempo by remember { mutableStateOf(false) }
+                val engineState by viewModel.engineState.collectAsStateWithLifecycle()
+                val frozen by viewModel.paused.collectAsStateWithLifecycle()
                 val showWelcome by viewModel.showWelcome.collectAsStateWithLifecycle()
                 // Settings is a screen inside this one Activity, so without this
                 // the system back gesture closed the whole app instead of it.
                 BackHandler(enabled = showSettings && !showWelcome) { showSettings = false }
                 BackHandler(enabled = showWelcome) { viewModel.finishWelcome() }
+                BackHandler(enabled = showTempo && !showWelcome) { showTempo = false }
                 if (showWelcome) {
                     WelcomeScreen(
                         mode = settings.settingsMode,
                         onMode = { mode -> viewModel.update { it.copy(settingsMode = mode) } },
                         onFinish = viewModel::finishWelcome,
+                    )
+                } else if (showTempo) {
+                    TempoScreen(
+                        running = engineState is AudioEngine.State.Running,
+                        source = settings.source,
+                        frozen = frozen,
+                        swapped = viewModel::tempoSwapped,
+                        onSwap = viewModel::swapTempoCount,
+                        onBack = { showTempo = false },
                     )
                 } else if (showSettings) {
                     SettingsScreen(
@@ -116,6 +130,7 @@ class MainActivity : ComponentActivity() {
                         onStart = ::start,
                         onStop = ::stop,
                         onPickFile = ::pickFile,
+                        onOpenTempo = { showTempo = true },
                     )
                 }
             }

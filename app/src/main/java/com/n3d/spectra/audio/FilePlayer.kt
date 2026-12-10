@@ -26,7 +26,13 @@ object FilePlayer {
         val playing: Boolean = false,
         /** Played to the very end; play starts it again from 0:00. */
         val ended: Boolean = false,
-    )
+        /** [System.nanoTime] when [positionMs] was read, so the UI can run the clock on between updates. */
+        val stampNanos: Long = 0,
+    ) {
+        /** Where the listener is right now, seconds: the last reading carried on while it plays. */
+        fun heardSeconds(nowNanos: Long = System.nanoTime()): Double =
+            positionMs / 1000.0 + if (playing && stampNanos > 0) (nowNanos - stampNanos).coerceAtLeast(0) / 1e9 else 0.0
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
@@ -97,7 +103,7 @@ object FilePlayer {
     internal fun publish(positionMs: Long, playing: Boolean, ended: Boolean) {
         val now = _state.value
         if (now.positionMs != positionMs || now.playing != playing || now.ended != ended) {
-            _state.value = now.copy(positionMs = positionMs, playing = playing, ended = ended)
+            _state.value = now.copy(positionMs = positionMs, playing = playing, ended = ended, stampNanos = System.nanoTime())
         }
     }
 

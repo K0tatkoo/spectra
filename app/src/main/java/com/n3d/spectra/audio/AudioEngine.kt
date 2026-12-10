@@ -207,6 +207,7 @@ object AudioEngine {
         val channels = cap.channelCount
         var s = settings
         _state.value = State.Running(s.source, cap.describe)
+        TempoHub.begin(rate, cap.latencySeconds)
 
         val analyzer = SpectrumAnalyzer(rate, s, SPECTROGRAM_ROWS)
         val bands = BandSplitter(rate, s, BAND_HISTORY)
@@ -337,6 +338,7 @@ object AudioEngine {
             if (channels == 2) {
                 for (i in 0 until frames) left[i] = (left[i] + right[i]) * 0.5f
             }
+            TempoHub.feed(left, frames)
             ring.write(left, 0, frames)
 
             val dtMs = hop * 1000f / rate
@@ -382,6 +384,7 @@ object AudioEngine {
         }
 
         scopes.release()
+        TempoHub.end()
         cap.release()
         running = false
     }

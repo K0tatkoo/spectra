@@ -12,6 +12,12 @@ interface AudioCapture {
     /** The concrete input the platform gave us, for display when it differs from the request. */
     val describe: String
 
+    /**
+     * How long after the sound is heard its samples reach the engine, seconds; negative when the engine sees
+     * them before they are heard (a file, analysed as it goes to the speaker). Places the beat light.
+     */
+    val latencySeconds: Double get() = 0.0
+
     /** Throws [CaptureException] if the source cannot be opened. */
     fun start()
 
